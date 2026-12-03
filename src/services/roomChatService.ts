@@ -14,6 +14,9 @@ import { enqueueChatSend } from './chatSendQueue.ts';
 type Options={fallbackOnTimeout?:boolean;timeoutMs?:number;signal?:AbortSignal;knownMessageIds?:readonly string[]};
 const groupAcknowledged = new WeakMap<WebSocket, Set<string>>();
 const TIMEOUT=10000;
+function sameRoomName(left:string,right:string):boolean {
+  return left.trim().toLocaleLowerCase('vi')===right.trim().toLocaleLowerCase('vi');
+}
 const roomHistoryRequests = new Map<string,Set<AbortController>>();
 function cancelRoomHistory(name:string):void {
   for(const controller of roomHistoryRequests.get(name.trim().toLowerCase())??[]) controller.abort();
@@ -55,7 +58,7 @@ export async function joinRoom(rawName:string,options:Options={}):Promise<RoomDe
   return enqueueAuthenticatedRequest(()=>request('JOIN_ROOM',{name},frame=>{
     const result=parseJoinRoomResponse(frame);if(!result)return null;
     if(result.status==='error')throw new Error(result.message);
-    return result.room.name.toLowerCase()===name.toLowerCase()?result.room:null;
+    return sameRoomName(result.room.name,name)?result.room:null;
   },options));
 }
 export async function leaveRoom(rawName:string,options:Options={}):Promise<void>{
@@ -68,7 +71,7 @@ export async function leaveRoom(rawName:string,options:Options={}):Promise<void>
     // Nếu server có tên phòng, bỏ qua phản hồi của phòng khác.
     const receivedName = frame.data && typeof frame.data === 'object' && 'name' in frame.data
       ? (frame.data as {name?:unknown}).name : undefined;
-    if (typeof receivedName === 'string' && receivedName.toLowerCase() !== name.toLowerCase()) return null;
+    if (typeof receivedName === 'string' && !sameRoomName(receivedName,name)) return null;
     const result=parseLeaveRoomResponse(frame);if(!result)return null;
     if(result.status==='error')throw new Error(result.message);
     return true;
