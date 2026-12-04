@@ -65,6 +65,15 @@ export function unwrapHistoryData(data: unknown): unknown {
   }
   return value;
 }
+function isActionNotExitResponse(message: WebSocketMessage): boolean {
+  if (message.event === 'ACTION_NOT_EXIT') return true;
+  // Some server versions return the unsupported marker in `mes` while keeping
+  // the event name equal to the requested API. Treat only this explicit marker
+  // as an unsupported event; room-not-found / not-a-member errors stay final.
+  return message.status === 'error' && typeof message.mes === 'string' &&
+    message.mes.trim().toLocaleUpperCase('en') === 'ACTION_NOT_EXIT';
+}
+
 export function historyResponseMatches(message: WebSocketMessage, kind: HistoryKind, name: string, currentUser?: string): boolean {
   if (message.event === ROOM_EVENT && kind !== 'room') return false;
   if (message.event !== HISTORY_EVENT && message.event !== ALTERNATES[kind]) return false;
@@ -124,6 +133,7 @@ export function requestChatHistory(name: string, page: number, kind: HistoryKind
               finish(new Error('Phiên WebSocket đã thay đổi.'));
               return;
             }
+            if (isActionNotExitResponse(response)) { finish(new Error('ACTION_NOT_EXIT')); return; }
             if (historyResponseMatches(response, kind, name, currentUser)) finish(undefined, {...response,data:unwrapHistoryData(response.data)});
             else if(kind==='room' && (response.event===ROOM_EVENT || response.event===HISTORY_EVENT)) {
               const data=unwrapHistoryData(response.data);

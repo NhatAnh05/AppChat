@@ -36,6 +36,27 @@ test('API 9 only falls back to legacy event after ACTION_NOT_EXIT', async () => 
  assert.equal((await pending).room.name, 'ABC');
  disconnectLoginSession();
 });
+test('API 9 falls back when ACTION_NOT_EXIT is carried in the requested event error frame', async () => {
+ const socket = await login();
+ const pending = getRoomHistory('ABC', 1);
+ await tick();
+ assert.equal(socket.sent.at(-1).data.event, 'GET_ROOM_CHAT_MES');
+ socket.receive({event:'GET_ROOM_CHAT_MES',status:'error',mes:'ACTION_NOT_EXIT'});
+ await tick();
+ assert.equal(socket.sent.at(-1).data.event, 'CHAT_PEOPLE_GET_MES');
+ socket.receive({event:'CHAT_PEOPLE_GET_MES',status:'success',data:room()});
+ assert.equal((await pending).room.name, 'ABC');
+ disconnectLoginSession();
+});
+test('API 9 does not fallback after a real room-not-found Backend error', async () => {
+ const socket = await login();
+ const pending = getRoomHistory('MissingRoom', 1);
+ await tick();
+ socket.receive({event:'GET_ROOM_CHAT_MES',status:'error',mes:'Room not found'});
+ await assert.rejects(pending,/Room not found/);
+ assert.deepEqual(socket.sent.filter(f=>f.data.event==='GET_ROOM_CHAT_MES'||f.data.event==='CHAT_PEOPLE_GET_MES').map(f=>f.data.event),['GET_ROOM_CHAT_MES']);
+ disconnectLoginSession();
+});
 test('SEND_CHAT room waits for matching group broadcast',async()=>{const s=await login();const p=sendRoomMessage('ABC','Hello');await tick();assert.deepEqual(s.sent.at(-1),{action:'onchat',data:{event:'SEND_CHAT',data:{type:'room',to:'ABC',mes:'Hello'}}});s.receive({event:'SEND_CHAT',status:'success',data:{name:'owner',to:'DIFFERENT',mes:'Hello',type:1}});s.receive({event:'SEND_CHAT',status:'success',data:{name:'participant',to:'ABC',mes:'Hello',type:1}});const result=await p;assert.equal(result.content,'Hello');disconnectLoginSession()});
 test('SEND_CHAT denied when user not a group member',async()=>{const s=await login();const p=sendRoomMessage('ABC','msg');await tick();s.receive({event:'SEND_CHAT',status:'error',mes:'You are not in this room!'});await assert.rejects(p,/not in this room/);disconnectLoginSession()});
 test('Timeout with fallback explicitly disabled does not retry API 9',async()=>{const s=await login();const p=getRoomHistory('ABC',1,{timeoutMs:3,fallbackOnTimeout:false});await assert.rejects(p,/chưa phản hồi/);assert.deepEqual(s.sent.filter(f=>f.data.event==='GET_ROOM_CHAT_MES'||f.data.event==='CHAT_PEOPLE_GET_MES').map(f=>f.data.event),['GET_ROOM_CHAT_MES']);assert.equal(s.readyState,1);disconnectLoginSession()});
