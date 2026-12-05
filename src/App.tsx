@@ -15,6 +15,7 @@ import {clearCredentials, setCredentials,} from "./features/auth/authSlice";
 import { AuthInitializer } from "./features/auth/AuthInitializer";
 import { contactService } from "./services/contactService";
 import { createRoom } from "./services/createRoomService.ts";
+import { groupDisplayName, readGroupAliases, updateGroupAlias } from "./services/groupLocalPreferences.ts";
 import { resolveRoomJoinInput } from "./services/groupInvitation.ts";
 import { getRoomHistory, joinRoom, leaveRoom } from "./services/roomChatService.ts";
 import { mapRoomMessage, roomChatId, parseRoomHistoryResponse } from "./services/roomChatProtocol.ts";
@@ -79,6 +80,12 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const store = useStore<RootState>();
 
     const [query, setQuery] = useState("");
+    const [groupAliases,setGroupAliases]=useState(()=>readGroupAliases(currentUserId));
+    const renameLocalGroup=(room:string,name:string)=>{
+        assertCurrentSession(session);
+        if(!store.getState().contacts.groups.some(g=>sameGroupName(g.id,room)))throw new Error("Bạn chưa tham gia nhóm này.");
+        setGroupAliases(updateGroupAlias(currentUserId,groupAliases,room,name));
+    };
     const location = useLocation();
     const initialInvite = new URLSearchParams(location.search).get("invite");
     const [composeOpen, setComposeOpen] = useState(Boolean(initialInvite));
@@ -305,7 +312,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const chats = useMemo(() => {
         const contactChats = [
             ...friends.map(contact => mapContactToChat(contact, "people")),
-            ...groups.map(contact => mapContactToChat(contact, "group")),
+            ...groups.map(contact => ({...mapContactToChat(contact, "group"),displayName:groupDisplayName(groupAliases,contact.id)})),
         ];
 
         // Thêm cuộc trò chuyện vừa tìm thấy nếu chưa có trong danh sách.
@@ -314,7 +321,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         }
 
         return contactChats;
-    }, [friends, groups, selectedChat]);
+    }, [friends, groups, selectedChat, groupAliases]);
 
     const refreshUserList = useCallback(():Promise<UserListItem[]|null> => {
         if(!isCurrentSession(session))return Promise.resolve(null);
@@ -427,7 +434,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     }, [chats, messages, currentUserId, unreadLedger]);
 
     const filteredChats = useMemo(() => presentedChats.filter(chat =>
-        chat.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())), [presentedChats, query]);
+        [chat.name,chat.displayName??chat.name].some(name=>name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [presentedChats, query]);
 
     const unreadChats = useMemo(() => presentedChats.filter(chat => (chat.unreadCount ?? 0) > 0), [presentedChats]);
     const unreadTotal = getTotalUnreadForChats(unreadLedger, chats.map(chat => chat.id));
@@ -441,10 +448,11 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if (activeSection !== 'Tin nhắn' && !(activeSection === 'Nhóm' && chat.kind === 'group')) setActiveSection('Tin nhắn');
     };
     const currentChat = useMemo(() => {
-        if (!selectedChat || selectedChat.kind === 'group') return selectedChat;
+        if (!selectedChat) return selectedChat;
+        if(selectedChat.kind==='group')return {...selectedChat,displayName:groupDisplayName(groupAliases,selectedChat.name)};
         const friend = friends.find(item => item.id.toLowerCase() === selectedChat.id.toLowerCase());
         return {...selectedChat, online: friend?.online, recentIncomingAt:friend?.recentIncomingAt};
-    }, [selectedChat, friends]);
+    }, [selectedChat, friends, groupAliases]);
 
     const handleLogout = async () => {
         if (logoutBusy || !isCurrentSession(session)) return;
@@ -689,6 +697,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     {activeSection === "Cuộc gọi" ? <div className="feature-placeholder"><i className="bi bi-telephone"/><h2>Cuộc gọi</h2><p>Máy chủ hiện chưa cung cấp API gọi thoại/video. Không thể thực hiện cuộc gọi thực.</p></div>
                         : activeSection === "Nhóm" && !selectedChat ? <GroupDashboard
                             groups={groups}
+                            groupAliases={groupAliases}
                             currentUserId={currentUserId}
                             historyByChat={historyByChat}
                             onCheckRole={(name)=>{void dispatch(fetchRoomChatHistory({username:name,chatId:roomChatId(name),page:1,force:true}));}}
@@ -708,6 +717,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                                                 onCheckPresence={checkSelectedPresence}
                                                 onOpenApiLog={() => {setApiLogs([...apiLogBuffer.current]);setApiLogOpen(true);}}
                                                 onLeaveRoom={leaveGroupFromDashboard}
+                                                onRenameGroup={renameLocalGroup}
                                                 unreadCount={unreadTotal} onOpenNotifications={() => setNotificationsOpen(true)}
                                                 onCompose={() => openCompose("people")} onOpenSettings={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}}/>
                                 </>}
@@ -732,7 +742,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     <div className="lyra-notifications-list">
                         {unreadChats.length ? unreadChats.map(chat => <button type="button" className="lyra-notification-item" key={chat.id} onClick={() => openConversation(chat)}>
                             <span className="lyra-notification-avatar">{chat.avatar}</span>
-                            <span className="lyra-notification-copy"><strong>{chat.name}</strong><small>{chat.lastMessage || 'Có tin nhắn mới'}</small></span>
+                            <span className="lyra-notification-copy"><strong>{chat.displayName??chat.name}</strong><small>{chat.lastMessage || 'Có tin nhắn mới'}</small></span>
                             <span className="lyra-notification-count">{chat.unreadCount}</span>
                         </button>) : <div className="lyra-notifications-empty"><i className="bi bi-bell-check"/><p>Hiện chưa có tin nhắn chưa đọc.</p></div>}
                     </div>

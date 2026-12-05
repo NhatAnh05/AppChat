@@ -1,6 +1,7 @@
 export type Chat = {
   id: string
   name: string
+  displayName?: string
   avatar: string
   avatarColor: string
   actionTime?: string

@@ -1,5 +1,6 @@
 /** Shared decoder for URL-only, single attachment and multi-attachment messages. */
 import { MEDIA_PREFIX as PREFIX, isSafeMediaUrl, inferLegacyMediaKind, parseMediaMessage as parseSingle } from './mediaProtocol.ts';
+export const MAX_MEDIA_ATTACHMENTS = 20;
 export type MediaKind = 'image' | 'gif' | 'video' | 'file' | 'sticker' | 'audio';
 export type MediaItem = {kind: MediaKind; url?: string; name?: string; sticker?: string; size?: number};
 export type MediaEnvelope = {version: 1; kind: 'media'; items: MediaItem[]; caption?: string};
@@ -21,7 +22,7 @@ const cleanItem = (candidate: unknown): MediaItem | null => {
   return {kind:inferLegacyMediaKind(kind,item.url,name), url:item.url, ...(name ? {name} : {}), ...(typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0 ? {size:item.size} : {})};
 };
 export function makeMediaMessage(items: MediaItem[], caption = ''): string {
-  if (!Array.isArray(items) || items.length === 0 || items.length > 20) throw new Error('Số lượng đính kèm không hợp lệ.');
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_MEDIA_ATTACHMENTS) throw new Error('Số lượng đính kèm không hợp lệ.');
   const clean = items.map(cleanItem);
   if (clean.some(item => !item)) throw new Error('Đính kèm hoặc URL không an toàn.');
   return PREFIX + JSON.stringify({version:1,kind:'media',items:clean,caption:caption.slice(0,1000)});
@@ -35,7 +36,7 @@ export function parseMediaMessage(value: string): MediaEnvelope | null {
     const packet: unknown = JSON.parse(value.slice(PREFIX.length));
     if (!packet || typeof packet !== 'object' || Array.isArray(packet)) return null;
     const env = packet as Record<string, unknown>;
-    if (env.version !== 1 || env.kind !== 'media' || !Array.isArray(env.items) || env.items.length === 0 || env.items.length > 20) return null;
+    if (env.version !== 1 || env.kind !== 'media' || !Array.isArray(env.items) || env.items.length === 0 || env.items.length > MAX_MEDIA_ATTACHMENTS) return null;
     const items = env.items.map(cleanItem);
     if (items.some(item => !item)) return null;
     return {version:1,kind:'media',items:items as MediaItem[],caption:typeof env.caption === 'string' ? env.caption.slice(0,1000) : ''};

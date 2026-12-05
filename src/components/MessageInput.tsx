@@ -7,6 +7,7 @@ import { addMessage, setMessageStatus, replaceMessage, fetchPeopleChatHistory, f
 import { peopleChatService, UnconfirmedSendError } from "../services/peopleChatService";
 import { sendRoomMessage } from "../services/roomChatService.ts";
 import { roomNameFromChatId } from "../services/roomChatProtocol.ts";
+import { MAX_MEDIA_ATTACHMENTS } from "../services/mediaMessages.ts";
 import { uploadMedia } from "../services/mediaUpload";
 import { encodeMediaMessage, encodeMediaCollection, type LyraMedia, type LyraMediaKind } from "../services/mediaMessage";
 import { makeReply, type ReplyReference } from "../services/messageInteractions";
@@ -161,7 +162,7 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
     setMediaMenuOpen(false);
     selectedKind.current = kind;
     if (fileInputRef.current) {
-      fileInputRef.current.multiple = kind === "image" || kind === "file";
+      fileInputRef.current.multiple = kind !== "audio";
       fileInputRef.current.accept = kind === "image" ? "image/*" : kind === "video" ? "video/*" : kind === "gif" ? "image/gif" : ".pdf,.txt,.csv,.zip,.docx,.xlsx,.pptx,image/*,video/*";
       fileInputRef.current.value = "";
       fileInputRef.current.click();
@@ -170,7 +171,7 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
 
   const handleMediaFiles = async (files: File[], kind = selectedKind.current) => {
     if (!files.length || uploadBusyRef.current || sendBusyRef.current || !isCurrentSession(workspaceSession)) return;
-    if (files.length > 5) {setInputError('Chọn tối đa 5 tệp mỗi lần.');return;}
+    if (files.length > MAX_MEDIA_ATTACHMENTS) {setInputError(`Chọn tối đa ${MAX_MEDIA_ATTACHMENTS} tệp mỗi lần.`);return;}
     if (files.some(file=>!file.size||file.size>25*1024*1024)) {setInputError('Mỗi tệp phải lớn hơn 0 và không vượt 25 MiB.');return;}
     uploadBusyRef.current = true;
     setUncertainId(null);
@@ -238,7 +239,7 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
           <button
               type="button"
               className="media-plus-toggle"
-              title="Đính kèm ảnh, video, GIF hoặc tệp"
+              title={`Đính kèm ảnh, video, GIF hoặc tệp (tối đa ${MAX_MEDIA_ATTACHMENTS})`}
               aria-label="Thêm nội dung đính kèm"
               aria-haspopup="menu"
               aria-expanded={mediaMenuOpen}

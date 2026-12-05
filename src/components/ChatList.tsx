@@ -30,7 +30,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
   // Các cuộc trò chuyện hiện có
   const filteredChats = useMemo(() =>
           chats.filter((chat) =>
-              (groupMode ? chat.kind === 'group' : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount) : (chat.kind ?? "people") === filter)) && chat.name.toLowerCase().includes(keyword.toLowerCase())
+              (groupMode ? chat.kind === 'group' : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount) : (chat.kind ?? "people") === filter)) && [chat.name,chat.displayName??chat.name].some(name=>name.toLowerCase().includes(keyword.toLowerCase()))
           ), [chats, keyword, filter, groupMode]
   );
 
@@ -38,7 +38,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
   const existingChat = useMemo(() =>
           chats.find(
               (chat) =>
-                  chat.name.toLowerCase() === keyword.toLowerCase()
+                  [chat.name,chat.displayName??chat.name].some(name=>name.toLowerCase() === keyword.toLowerCase())
           ), [chats, keyword]
   );
 

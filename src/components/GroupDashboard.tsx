@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
+import { groupDisplayName, type GroupAliases } from '../services/groupLocalPreferences.ts';
 import { makeRoomInviteCode, makeRoomInviteLink } from "../services/groupInvitation.ts";
 import { roomChatId } from '../services/roomChatProtocol.ts';
 import type { RootState } from '../store/store.ts';
 import type { ContactEntry } from '../types/contact.ts';
 import {
-  filterAndSortGroups,
+  normalizeGroupSearch,
   groupOwnership,
   readableGroupError,
 } from '../services/groupManagement.ts';
 
 type GroupDashboardProps = {
   groups: ContactEntry[];
+  groupAliases: GroupAliases;
   currentUserId: string;
   historyByChat: RootState['messages']['historyByChat'];
   onCheckRole: (name:string)=>void;
@@ -28,7 +30,7 @@ type GroupDashboardProps = {
  * Mọi nút rời nhóm đều phải chờ OUT_ROOM thành công trước khi cập nhật giao diện.
  */
 export function GroupDashboard({
-  groups,
+  groups, groupAliases,
   currentUserId, historyByChat, onCheckRole,
   loading,
   error,
@@ -45,8 +47,8 @@ export function GroupDashboard({
   const [feedback, setFeedback] = useState<{ text: string; type: 'error' | 'success' } | null>(null);
 
   const visibleGroups = useMemo(
-    () => filterAndSortGroups(groups, keyword, ascending),
-    [groups, keyword, ascending],
+    () => groups.filter(g=>[g.name,groupDisplayName(groupAliases,g.id)].some(name=>normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword)))).sort((a,b)=>groupDisplayName(groupAliases,a.id).localeCompare(groupDisplayName(groupAliases,b.id),'vi')*(ascending?1:-1)),
+    [groups, groupAliases, keyword, ascending],
   );
 
   const copyRoom = async (roomName: string, kind: "code" | "link") => {
@@ -150,7 +152,7 @@ export function GroupDashboard({
               <div className="lyra-group-card-main">
                 <span className="lyra-group-avatar" aria-hidden="true">{group.initials}</span>
                 <div>
-                  <h3 title={group.name}>{group.name}</h3>
+                  <h3 title={group.name}>{groupDisplayName(groupAliases,group.id)}</h3>
                   <p><i className={`bi bi-${ownership==='owner'?'crown':'people'}`} /> {ownership==='owner'?'Trưởng nhóm':ownership==='non_owner'?'Nhóm đang tham gia':'Chưa xác minh quyền'}</p>
                 </div>
               </div>

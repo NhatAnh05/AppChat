@@ -1918,3 +1918,12 @@ body { letter-spacing: 0; }
 .lyra-group-admin-actions button:disabled,.lyra-group-card-actions button:disabled{cursor:not-allowed;opacity:.7;filter:none}
 .lyra-group-action-note{font-size:11px;line-height:1.5;margin:8px 0 0;color:inherit;opacity:.8}
 .theme-dark .lyra-group-admin-actions button{border-color:#40554c}.theme-dark .lyra-group-admin-actions button.danger{color:#f1a0a0;border-color:#754c4c}
+
+/* Group local display name editor */
+.lyra-group-rename{display:grid;gap:8px;padding:12px;border:1px solid #cbded7;border-radius:12px;margin:12px 0;text-align:left}
+.lyra-group-rename p{margin:0;overflow-wrap:anywhere}
+.lyra-group-rename input{width:100%;min-width:0;padding:9px;border:1px solid #b9cdc5;border-radius:8px;background:transparent;color:inherit}
+.lyra-group-rename button{padding:8px 12px;border:1px solid #b9cdc5;border-radius:8px;background:transparent;color:inherit;cursor:pointer}
+.lyra-group-rename button:disabled{opacity:.5;cursor:not-allowed}
+.lyra-group-rename-actions{display:flex;gap:6px;flex-wrap:wrap}
+.lyra-group-rename small{font-size:12px;line-height:1.5;opacity:.8}
