@@ -8,6 +8,7 @@ export type Chat = {
   lastMessage: string
   time: string
   unreadCount?: number
+  manuallyUnread?: boolean
   online?: boolean
   recentIncomingAt?: number
   kind?: "people" | "group"

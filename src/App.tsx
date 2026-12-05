@@ -37,13 +37,14 @@ import { mediaMessagePreview } from "./services/mediaMessage";
 import { parseInteraction, visibleMessageContent } from "./services/messageInteractions";
 import {userService} from "./services/userService.ts";
 import { parseChatBackup, MAX_CHAT_BACKUP_BYTES } from "./services/chatBackup.ts";
+import { readPreferences, savePreferences, isHidden, type MessagePreferences } from "./services/p4MessageTools.ts";
 import { isUserMessage } from "./services/messageWorkspace.ts";
 import { notifyIncomingMessage } from "./services/desktopNotifications.ts";
 import { PRESENCE_REFRESH_MS } from "./services/chatRefreshPolicy.ts";
 import { logoutCurrentSession } from "./services/logoutService.ts";
 import { setContactOnline, clearOnlineStatuses, expireOnlineStatuses, recordContactIncoming } from "./features/contacts/contactsSlice";
 import { getConnectionState, subscribeConnectionState } from "./services/connectionHealth.ts";
-import { getChatUnread, getTotalUnreadForChats, markChatRead, readUnreadLedger, recordIncomingMessage,
+import { getChatUnread, getTotalUnreadForChats, markChatRead, markChatUnread, isManuallyUnread, readUnreadLedger, recordIncomingMessage,
     reconcileUnreadMessages, saveUnreadLedger } from "./services/unreadNotifications.ts";
 
 function mapUserToContact(item: UserListItem, type: "friend" | "group"): ContactEntry {
@@ -131,6 +132,12 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const [presenceError, setPresenceError] = useState<string | null>(null);
     const [presenceChecking, setPresenceChecking] = useState(false);
     const [unreadLedger, setUnreadLedger] = useState(() => readUnreadLedger(currentUserId));
+    const [messagePreferences,setMessagePreferences]=useState(()=>readPreferences(currentUserId));
+    const changeMessagePreferences=(next:MessagePreferences)=>{
+        assertCurrentSession(session);
+        savePreferences(currentUserId,next);
+        setMessagePreferences(next);
+    };
     const [activeSection, setActiveSection] = useState("Tin nhắn");
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [searchingUser, setSearchingUser] = useState(false);
@@ -414,7 +421,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const presentedChats = useMemo(() => {
         const latestByChat = new Map<string, typeof messages[number]>();
         for (const message of messages) {
-            if (parseInteraction(message.content)?.kind === "reaction" || message.id.startsWith('unverified:backup:')) continue;
+            if (parseInteraction(message.content)?.kind === "reaction" || message.id.startsWith('unverified:backup:') || isHidden(message,messagePreferences)) continue;
             const key = message.chatId.toLowerCase();
             const previous = latestByChat.get(key);
             if (!previous || parseChatTime(message.orderAt ?? message.createdAt) >=
@@ -426,18 +433,24 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             return {
                 ...chat,
                 unreadCount: getChatUnread(unreadLedger, chat.id),
+                manuallyUnread: isManuallyUnread(unreadLedger,chat.id),
                 lastMessage: latestMessage ? `${latestMessage.senderId.toLowerCase() === currentUserId.toLowerCase() ? "Bạn: " : ""}${preview}` : '',
                 time: latestMessage ? formatChatTime(latestMessage.createdAt) : (chat.actionTime&&Number.isFinite(parseChatTime(chat.actionTime))?formatChatTime(chat.actionTime):''),
                 lastActivity: Math.max((latestMessage?parseChatTime(latestMessage.orderAt??latestMessage.createdAt):0)||0,parseChatTime(chat.actionTime??'')||0),
             };
         }).sort((a,b) => b.lastActivity - a.lastActivity);
-    }, [chats, messages, currentUserId, unreadLedger]);
+    }, [chats, messages, currentUserId, unreadLedger,messagePreferences]);
 
     const filteredChats = useMemo(() => presentedChats.filter(chat =>
         [chat.name,chat.displayName??chat.name].some(name=>name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [presentedChats, query]);
 
-    const unreadChats = useMemo(() => presentedChats.filter(chat => (chat.unreadCount ?? 0) > 0), [presentedChats]);
+    const unreadChats = useMemo(() => presentedChats.filter(chat => (chat.unreadCount ?? 0) > 0 || chat.manuallyUnread), [presentedChats]);
     const unreadTotal = getTotalUnreadForChats(unreadLedger, chats.map(chat => chat.id));
+    const markConversationUnread=(chat:Chat)=>{
+        if(!isCurrentSession(session))return;
+        if(selectedChat?.id===chat.id)setSelectedChat(null);
+        setUnreadLedger(previous=>markChatUnread(previous,chat.id));
+    };
     const openConversation = (chat: Chat) => {
         setPresenceError(null);
         setSelectedChat(chat);
@@ -686,6 +699,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     chats={activeSection === "Nhóm" ? filteredChats.filter(chat => chat.kind === "group") : (activeSection === "Thư mục" || activeSection === "Yêu thích") ? filteredChats.filter(chat => pinnedIds.includes(chat.id)) : activeSection === "Cuộc gọi" ? [] : filteredChats}
                     selectedId={selectedChat?.id}
                     onSelect={openConversation}
+                    onMarkUnread={markConversationUnread}
                     query={query}
                     onQueryChange={setQuery}
                     onSearchUser={handleSearchUser}
@@ -712,7 +726,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                             : (activeSection === "Thư mục" || activeSection === "Yêu thích") && !selectedChat ? <div className="feature-placeholder"><i className="bi bi-star"/><h2>Cuộc trò chuyện yêu thích</h2><p>Đánh dấu các cuộc trò chuyện quan trọng để truy cập nhanh ở mục này.</p></div>
                                 : <>
 
-                                    <ChatWindow key={`${currentUserId}:${currentChat?.id ?? 'empty'}`} chat={currentChat} currentUserId={currentUserId} onMessageSent={refreshUserList}
+                                    <ChatWindow key={`${currentUserId}:${currentChat?.id ?? 'empty'}`} chat={currentChat} currentUserId={currentUserId} messagePreferences={messagePreferences} onMessagePreferences={changeMessagePreferences} onMessageSent={refreshUserList}
                                                 presenceError={presenceError} presenceChecking={presenceChecking}
                                                 onCheckPresence={checkSelectedPresence}
                                                 onOpenApiLog={() => {setApiLogs([...apiLogBuffer.current]);setApiLogOpen(true);}}
@@ -736,14 +750,14 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             </>}
             {notificationsOpen && <div className="lyra-modal-backdrop" onMouseDown={event => {if (event.target === event.currentTarget) setNotificationsOpen(false);}}>
                 <section className="lyra-modal lyra-notification-center" role="dialog" aria-modal="true" aria-label="Thông báo tin nhắn chưa đọc">
-                    <header className="lyra-notifications-heading"><div><h2>Thông báo</h2><p>{unreadTotal ? `${unreadTotal} tin nhắn chưa đọc` : 'Bạn đã đọc hết tin nhắn'}</p></div>
+                    <header className="lyra-notifications-heading"><div><h2>Thông báo</h2><p>{unreadTotal ? `${unreadTotal} tin nhắn chưa đọc` : unreadChats.length ? 'Có hội thoại được đánh dấu chưa đọc' : 'Bạn đã đọc hết tin nhắn'}</p></div>
                         <button type="button" aria-label="Đóng thông báo" onClick={() => setNotificationsOpen(false)}><i className="bi bi-x-lg"/></button>
                     </header>
                     <div className="lyra-notifications-list">
                         {unreadChats.length ? unreadChats.map(chat => <button type="button" className="lyra-notification-item" key={chat.id} onClick={() => openConversation(chat)}>
                             <span className="lyra-notification-avatar">{chat.avatar}</span>
                             <span className="lyra-notification-copy"><strong>{chat.displayName??chat.name}</strong><small>{chat.lastMessage || 'Có tin nhắn mới'}</small></span>
-                            <span className="lyra-notification-count">{chat.unreadCount}</span>
+                            <span className="lyra-notification-count">{chat.unreadCount || "•"}</span>
                         </button>) : <div className="lyra-notifications-empty"><i className="bi bi-bell-check"/><p>Hiện chưa có tin nhắn chưa đọc.</p></div>}
                     </div>
                     <p className="lyra-notifications-note">Chỉ đánh dấu đã đọc khi bạn mở hội thoại trong cửa sổ đang hoạt động. Thông báo này được tính từ dữ liệu tin nhắn đã nhận trên thiết bị.</p>

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useDispatch, useSelector, useStore } from 'react-redux'
 import { addMessage, replaceMessage, setMessageStatus, fetchPeopleChatHistory, fetchRoomChatHistory } from '../features/messages/messagesSlice'
 import type { AppDispatch, RootState } from '../store/store'
+import type { MessagePreferences } from "../services/p4MessageTools.ts";
 import MessageList from './MessageList'
 import GroupRoleOverview from './GroupRoleOverview'
 import MessageInput from './MessageInput'
@@ -20,6 +21,8 @@ import { HISTORY_REFRESH_MS } from '../services/chatRefreshPolicy.ts'
 type ChatWindowProps = {
     chat: Chat | null
     currentUserId: string
+    messagePreferences: MessagePreferences
+    onMessagePreferences: (next:MessagePreferences)=>void
     onMessageSent?: () => void
     onLeaveRoom?: (name:string) => Promise<void>
     onRenameGroup?: (room:string,name:string)=>void
@@ -33,7 +36,7 @@ type ChatWindowProps = {
     onOpenSettings?: () => void
 }
 
-export default function ChatWindow({chat, currentUserId, onMessageSent, onLeaveRoom, onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings}: ChatWindowProps) {
+export default function ChatWindow({chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings}: ChatWindowProps) {
     const dispatch = useDispatch<AppDispatch>()
     const store = useStore<RootState>()
     const friends = useSelector((state:RootState)=>state.contacts.friends);
@@ -326,6 +329,8 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onLeaveR
                 chatId={chat.id}
                 currentUserId={currentUserId}
                 username={chat.name}
+                messagePreferences={messagePreferences}
+                onMessagePreferences={onMessagePreferences}
                 isPeopleChat={chat.kind === 'people'}
                 onReply={setReplyTo}
                 toolsOpen={toolsOpen}

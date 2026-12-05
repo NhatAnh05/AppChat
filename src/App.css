@@ -1927,3 +1927,16 @@ body { letter-spacing: 0; }
 .lyra-group-rename button:disabled{opacity:.5;cursor:not-allowed}
 .lyra-group-rename-actions{display:flex;gap:6px;flex-wrap:wrap}
 .lyra-group-rename small{font-size:12px;line-height:1.5;opacity:.8}
+
+/* P4: account-local message tools; no server-side permissions implied. */
+.p4-chat-row {display:flex; align-items:center; gap:3px; min-width:0; position:relative;}
+.lyra-workspace .p4-chat-row .chat-item {flex:1; min-width:0; width:auto;}
+.p4-mark-unread {flex:0 0 27px; height:30px; border:1px solid currentColor; border-radius:8px; background:transparent; color:inherit; opacity:.65; cursor:pointer;}
+.p4-mark-unread:hover,.p4-mark-unread:focus-visible {opacity:1;}
+.p4-message-toolbar {display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:7px 12px; border-bottom:1px solid #77998d44; font-size:.8rem; flex-shrink:0;}
+.p4-message-toolbar button,.p4-search-filters button {border:1px solid #77998d66; border-radius:7px; background:transparent; color:inherit; padding:6px 10px; cursor:pointer;}
+.p4-search-filters {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:6px 0;}
+.p4-search-filters label {display:flex; flex-direction:column; min-width:0; gap:4px; font-size:.85rem;}
+.p4-search-filters input,.p4-search-filters select {min-width:0; width:100%; box-sizing:border-box; border:1px solid #77998d66; border-radius:6px; padding:7px; background:transparent; color:inherit; font:inherit;}
+.p4-search-filters select option {color:#182b28; background:#fff;}
+@media(max-width:420px){.p4-search-filters{grid-template-columns:1fr;}}

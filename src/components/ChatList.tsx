@@ -7,6 +7,7 @@ type ChatListProps = {
   chats: Chat[];
   selectedId?: string;
   onSelect: (chat: Chat) => void;
+  onMarkUnread?: (chat:Chat)=>void;
   query: string;
   onQueryChange: (query: string) => void;
   onSearchUser: (username: string) => void;
@@ -21,7 +22,7 @@ type SearchResult = {
   error: string;
 };
 
-export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false}: ChatListProps) {
+export function ChatList({chats, selectedId, onSelect, onMarkUnread, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false}: ChatListProps) {
   const [filter, setFilter] = useState<"all" | "people" | "group" | "unread">("all");
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null);
   const [checkingKeyword, setCheckingKeyword] = useState("");
@@ -30,7 +31,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
   // Các cuộc trò chuyện hiện có
   const filteredChats = useMemo(() =>
           chats.filter((chat) =>
-              (groupMode ? chat.kind === 'group' : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount) : (chat.kind ?? "people") === filter)) && [chat.name,chat.displayName??chat.name].some(name=>name.toLowerCase().includes(keyword.toLowerCase()))
+              (groupMode ? chat.kind === 'group' : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount||chat.manuallyUnread) : (chat.kind ?? "people") === filter)) && [chat.name,chat.displayName??chat.name].some(name=>name.toLowerCase().includes(keyword.toLowerCase()))
           ), [chats, keyword, filter, groupMode]
   );
 
@@ -147,7 +148,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
             <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Tất cả</button>
             <button className={filter === "people" ? "active" : ""} onClick={() => setFilter("people")}>Cá nhân</button>
             <button className={filter === "group" ? "active" : ""} onClick={() => setFilter("group")}>Nhóm</button>
-            <button className={filter === "unread" ? "active" : ""} onClick={() => setFilter("unread")}>Chưa đọc{chats.some(chat => chat.unreadCount) ? <span className="filter-dot" /> : null}</button>
+            <button className={filter === "unread" ? "active" : ""} onClick={() => setFilter("unread")}>Chưa đọc{chats.some(chat => chat.unreadCount||chat.manuallyUnread) ? <span className="filter-dot" /> : null}</button>
           </div>}
         </header>
 
@@ -158,6 +159,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
                   chat={chat}
                   selected={chat.id === selectedId}
                   onSelect={onSelect}
+                  onMarkUnread={onMarkUnread}
               />
           ))}
 

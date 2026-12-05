@@ -8,6 +8,7 @@ export type UnreadLedger = {
   initializedChats: string[];
   known: string[];
   unread: Record<string, string[]>;
+  manualUnread?: string[];
   newestByChat?: Record<string, number>;
 };
 
@@ -54,7 +55,7 @@ export function readUnreadLedger(account: string, storage?: Pick<Storage, 'getIt
     }
     const newestByChat:Record<string,number>=Object.create(null);
     for(const [chat,time] of Object.entries(state.newestByChat??{}))if(typeof time==='number'&&Number.isFinite(time))newestByChat[normalize(chat)]=time;
-    return {version: 1, initialized: state.initialized, initializedChats, known, unread,newestByChat};
+    return {version: 1, initialized: state.initialized, initializedChats, known, unread,newestByChat,manualUnread:Array.isArray(state.manualUnread)?[...new Set(state.manualUnread.filter((v):v is string=>typeof v==='string').map(normalize))]:[]};
   } catch { return emptyUnreadLedger(); }
 }
 
@@ -78,12 +79,20 @@ export function getTotalUnreadForChats(ledger: UnreadLedger, chatIds: readonly s
   for (const id of uniqueChats) total += getChatUnread(ledger, id);
   return total;
 }
+export function isManuallyUnread(ledger:UnreadLedger,chatId:string):boolean {
+  return (ledger.manualUnread??[]).includes(normalize(chatId));
+}
+export function markChatUnread(ledger:UnreadLedger,chatId:string):UnreadLedger {
+  const id=normalize(chatId);
+  if(!id||isManuallyUnread(ledger,id))return ledger;
+  return {...ledger,manualUnread:[...(ledger.manualUnread??[]),id]};
+}
 export function markChatRead(ledger: UnreadLedger, chatId: string): UnreadLedger {
   const id = normalize(chatId);
-  if (!ledger.unread[id]?.length) return ledger;
+  if (!ledger.unread[id]?.length&&!isManuallyUnread(ledger,id)) return ledger;
   const unread = {...ledger.unread};
   delete unread[id];
-  return {...ledger, unread};
+  return {...ledger, unread,manualUnread:(ledger.manualUnread??[]).filter(chat=>chat!==id)};
 }
 
 export function recordIncomingMessage(ledger: UnreadLedger, message: ChatMessage, account: string,
@@ -139,5 +148,5 @@ export function reconcileUnreadMessages(ledger: UnreadLedger, messages: readonly
     if (unread[chat]?.length) { delete unread[chat]; changed = true; }
   }
   if (!changed) return ledger;
-  return {version: 1, initialized: true, initializedChats: [...allChats], known: [...known].slice(-MAX_KNOWN), unread,newestByChat};
+  return {...ledger,version: 1, initialized: true, initializedChats: [...allChats], known: [...known].slice(-MAX_KNOWN), unread,newestByChat};
 }
