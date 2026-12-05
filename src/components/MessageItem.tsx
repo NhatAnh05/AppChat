@@ -1,3 +1,4 @@
+import AlbumDownload from './AlbumDownload';
 import { Link } from "react-router-dom";
 import { makeRoomInvitePath, parseRoomInviteMessage } from "../services/groupInvitation.ts";
 import MediaViewer from "./MediaViewer";
@@ -73,6 +74,7 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
                   {item.kind==='sticker'?<span className="lyra-sticker">{item.sticker}</span>:item.url?<MediaAttachment key={item.url} thumbnail={thumbnail} onOpen={()=>setViewerIndex(media.items.slice(0,index).filter(v=>(v.kind==='image'||v.kind==='gif')&&v.url).length)} media={{kind:item.kind,url:item.url,name:item.name||'Tệp đính kèm',size:item.size}}/>:null}
                 </div>})}
               </div>)}
+              {media.items.length>1&&<AlbumDownload items={media.items.flatMap(item=>item.kind!=='sticker'&&item.url?[{kind:item.kind,url:item.url,name:item.name||'Tệp đính kèm',size:item.size}]:[])}/>}
               {media.caption && <p className="message-content">{media.caption}</p>}
             </div> : invite ? <div className="lyra-room-invite-message"><strong>Lời mời tham gia nhóm</strong><span>{invite.name}</span><Link to={makeRoomInvitePath(invite.name)}>Xem lời mời / Tham gia</Link><small>Mã mời: {invite.code}</small></div> : <p className="message-content">{displayContent}</p>}
           </div>

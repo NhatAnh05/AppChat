@@ -1,3 +1,4 @@
+import { uploadRequest } from './mediaTransfer.ts';
 import { assertCurrentSession, currentSessionSignal } from './sessionScope.ts';
 import type { LyraMedia, LyraMediaKind } from "./mediaMessage.ts";
 import { voiceBytesMatch } from "./voiceWav.ts";
@@ -27,7 +28,7 @@ export function mediaMime(file: Pick<File,'name'|'type'>): string {
 }
 export const MAX_FILE_SIZE = 25 * 1024 * 1024;
 
-export async function uploadMedia(file: File, kind: LyraMediaKind, user: string, target: string, isGroup: boolean, session = currentSessionSignal()): Promise<LyraMedia> {
+export async function uploadMedia(file: File, kind: LyraMediaKind, user: string, target: string, isGroup: boolean, session = currentSessionSignal(), options?: {signal:AbortSignal; onProgress:(percent:number)=>void}): Promise<LyraMedia> {
   assertCurrentSession(session);
   const endpoint = mediaEndpoint(user, target, isGroup);
   const mime = mediaMime(file);
@@ -39,12 +40,13 @@ export async function uploadMedia(file: File, kind: LyraMediaKind, user: string,
 
   if (kind === "audio" && !["audio/webm","audio/mp4","audio/wav"].includes(mime)) throw new Error("Định dạng ghi âm không được hỗ trợ.");
 
+  const signal=options?AbortSignal.any([session,options.signal]):session;
   let response: Response;
   try {
-    response = await fetch(endpoint, {
+    response = options ? await uploadRequest(endpoint,file,mime,signal,options.onProgress) : await fetch(endpoint, {
       method: "POST",
       credentials: "same-origin",
-      signal: session,
+      signal,
       headers: {
         "Content-Type": mime,
         "X-File-Name": encodeURIComponent(file.name),
@@ -53,10 +55,12 @@ export async function uploadMedia(file: File, kind: LyraMediaKind, user: string,
     });
   } catch {
     assertCurrentSession(session);
+    if(signal.aborted)throw new Error("Đã hủy tải lên.");
     throw new Error("Không kết nối được máy chủ lưu tệp. Nếu thử trên máy này, chạy npm run dev:full -- --local-media.");
   }
   const body: unknown = await response.json().catch(() => null);
   assertCurrentSession(session);
+  if(signal.aborted)throw new Error("Đã hủy tải lên.");
   const data = body && typeof body === "object" ? body as { path?: string; error?: string } : {};
   if (!response.ok || !data.path) {
     if (response.status === 401 || response.status === 403 || response.status === 503) throw new Error(data.error || "Chưa có phiên xác thực media hoặc cổng phân quyền chưa được cấu hình.");
@@ -81,12 +85,15 @@ export async function uploadMedia(file: File, kind: LyraMediaKind, user: string,
   // No automatic retransmission; preserve the local preview if this check fails.
   if(kind==='audio') {
     try {
-      const check=await fetch(url,{credentials:'same-origin',signal:session,cache:'no-store'});
+      const check=await fetch(url,{credentials:'same-origin',signal,cache:'no-store'});
       if(!check.ok || check.headers.get('content-type')?.split(';')[0]!==mime || Number(check.headers.get('content-length'))!==file.size)throw new Error('Invalid response');
       const stored=await check.arrayBuffer();assertCurrentSession(session);
       if(!voiceBytesMatch(await file.arrayBuffer(),stored))throw new Error('Mismatched bytes');
     }catch{assertCurrentSession(session);throw new Error('Không xác minh được bản ghi đã tải lên. Bản nghe thử vẫn được giữ; chưa gửi tin nhắn.');}
   }
   const displayKind: LyraMediaKind = mime === "image/gif" ? "gif" : kind === "file" && mime.startsWith("image/") ? "image" : kind === "file" && mime.startsWith("video/") ? "video" : kind === "file" && mime.startsWith("audio/") ? "audio" : kind;
+  assertCurrentSession(session);
+  if(signal.aborted)throw new Error("Đã hủy tải lên.");
+  options?.onProgress(100);
   return { kind: displayKind, url, name: file.name, size: file.size };
 }

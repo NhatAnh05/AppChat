@@ -1,3 +1,6 @@
+import AudioWave from './AudioWave';
+import DocumentPreview from './DocumentPreview';
+import {ownMediaUrl} from '../services/mediaAccess.ts';
 import { useState } from 'react';
 import { resolveLocalMediaUrl, type LyraMedia } from '../services/mediaMessage';
 import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '../services/sessionScope.ts';
@@ -10,6 +13,7 @@ function formatSize(size:number|undefined):string {
 }
 /** One media item has its own loading/error state. Remount on URL change. */
 export default function MediaAttachment({media,thumbnail=false,onOpen}:{media:LyraMedia;thumbnail?:boolean;onOpen?:()=>void}) {
+  const [previewOpen,setPreviewOpen]=useState(false);
   const [failed,setFailed]=useState(false);
   const [visualWidth,setVisualWidth]=useState(320);
   const fitVisual=(width:number,height:number)=>{if(width>0&&height>0)setVisualWidth(Math.min(320,width,300*width/height));};
@@ -42,7 +46,9 @@ export default function MediaAttachment({media,thumbnail=false,onOpen}:{media:Ly
   return <div className="chat-media" style={!thumbnail&&['image','gif','video'].includes(media.kind)?{width:visualWidth,maxWidth:'100%'}:undefined}>
     {(media.kind==='image'||media.kind==='gif')&&<button type="button" className="lyra-visual-media lyra-viewer-trigger" onClick={onOpen} aria-label={`Xem ${media.name}`}><img key={attempt} src={url} alt={media.name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onLoad={e=>fitVisual(e.currentTarget.naturalWidth,e.currentTarget.naturalHeight)} onError={()=>setFailed(true)} /></button>}
     {media.kind==='video'&&<video className="lyra-visual-media" key={attempt} src={url} controls playsInline preload="metadata" onLoadedMetadata={e=>fitVisual(e.currentTarget.videoWidth,e.currentTarget.videoHeight)} onError={()=>setFailed(true)} />}
-    {media.kind==='audio'&&<><audio key={attempt} src={url} controls preload="metadata" onError={()=>setFailed(true)} aria-label={media.name}/>{ownMedia&&<button type="button" className="lyra-file-download" disabled={downloadBusy} onClick={()=>void download()}>{downloadBusy?'Đang tải…':'Tải ghi âm'}</button>}{downloadError&&<p role="alert" className="lyra-file-error">{downloadError}</p>}</>}
+    {media.kind==='audio'&&<><AudioWave key={attempt} url={url} name={media.name} onError={()=>setFailed(true)}/>{ownMedia&&<button type="button" className="lyra-file-download" disabled={downloadBusy} onClick={()=>void download()}>{downloadBusy?'Đang tải…':'Tải ghi âm'}</button>}{downloadError&&<p role="alert" className="lyra-file-error">{downloadError}</p>}</>}
+    {media.kind==='file'&&ownMediaUrl(media.url)&&/\.(pdf|txt|csv)$/i.test(media.name)&&<button type="button" className="lyra-file-download" onClick={()=>setPreviewOpen(true)}><i className="bi bi-eye"/> Xem trước</button>}
+    {previewOpen&&<DocumentPreview url={url} name={media.name} onClose={()=>setPreviewOpen(false)}/>}
     {media.kind==='file'&&ownMedia&&<><button type="button" className="lyra-file-card lyra-file-download" disabled={downloadBusy} onClick={()=>void download()}>
       <i className="bi bi-file-earmark-arrow-down" aria-hidden="true" />
       <span><strong>{media.name}</strong><small>{downloadBusy?'Đang tải…':formatSize(media.size)||'Tải tệp đính kèm'}</small></span>
