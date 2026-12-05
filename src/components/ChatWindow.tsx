@@ -4,13 +4,13 @@ import { useDispatch, useSelector, useStore } from 'react-redux'
 import { addMessage, replaceMessage, setMessageStatus, fetchPeopleChatHistory, fetchRoomChatHistory } from '../features/messages/messagesSlice'
 import type { AppDispatch, RootState } from '../store/store'
 import MessageList from './MessageList'
+import GroupRoleOverview from './GroupRoleOverview'
 import MessageInput from './MessageInput'
 import type { Chat } from '../types/chat'
 import type { ReplyReference } from '../services/messageInteractions'
 import { eligibleInviteFriends, makeRoomInviteCode, makeRoomInviteLink, makeRoomInviteMessage } from '../services/groupInvitation.ts';
 import { peopleChatService, UnconfirmedSendError } from '../services/peopleChatService.ts';
-import { leaveRoom } from '../services/roomChatService.ts'
-import { readableGroupError } from '../services/groupManagement.ts'
+import { groupOwnership, readableGroupError } from '../services/groupManagement.ts'
 import { isHistoryUnsupported } from '../services/chatHistoryTransport.ts'
 import { normalizeSearch } from '../services/messageWorkspace.ts'
 import { hasLinkedServerHistory } from '../services/chatHistoryReconciliation.ts';
@@ -21,7 +21,7 @@ type ChatWindowProps = {
     chat: Chat | null
     currentUserId: string
     onMessageSent?: () => void
-    onRoomLeft?: (name:string) => void
+    onLeaveRoom?: (name:string) => Promise<void>
     onCheckPresence?: (username: string) => Promise<boolean | undefined>
     presenceError?: string | null
     presenceChecking?: boolean
@@ -32,7 +32,7 @@ type ChatWindowProps = {
     onOpenSettings?: () => void
 }
 
-export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLeft, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings}: ChatWindowProps) {
+export default function ChatWindow({chat, currentUserId, onMessageSent, onLeaveRoom, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings}: ChatWindowProps) {
     const dispatch = useDispatch<AppDispatch>()
     const store = useStore<RootState>()
     const friends = useSelector((state:RootState)=>state.contacts.friends);
@@ -63,6 +63,9 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
     const membersLoading=Boolean(history?.loading);
     const membersKnown=history?.roomMembers!==undefined;
     const membersError=history?.roomMembersError;
+    const roomOwner=history?.roomOwner;
+    const reportedOwner=history?.roomReportedOwner;
+    const ownership=groupOwnership(currentUserId,history);
     const allMessages=useSelector((state:RootState)=>state.messages.messages);
     const knownGroup=useSelector((state:RootState)=>state.contacts.groups.some(g=>g.id.trim().toLowerCase()===chatName?.trim().toLowerCase()));
     const observed=chatId&&chatKind==='group'?observedRoomSenders(allMessages,chatId,currentUserId,members):[];
@@ -148,14 +151,13 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
     };
     const filteredMembers = members.filter(member => normalizeSearch(member.name).includes(normalizeSearch(memberQuery)));
     const handleLeave = async () => {
-        if (!isCurrentSession(session) || !chat || chat.kind !== 'group' || leaveBusy || !leaveConfirm) return;
+        if (!isCurrentSession(session) || !chat || chat.kind !== 'group' || leaveBusy || !leaveConfirm || ownership!=='non_owner' || !onLeaveRoom) return;
         setLeaveBusy(true);
         setRoomError('');
         try {
-            await leaveRoom(chat.name);
+            await onLeaveRoom(chat.name);
             setDetailOpen(false);
             setLeaveConfirm(false);
-            onRoomLeft?.(chat.name);
         } catch (error) {
             setRoomError(readableGroupError(error));
         } finally {
@@ -237,7 +239,7 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
                         <div className="lyra-group-member-list">
                             {filteredMembers.map(member => <div key={`${member.id}:${member.name}`} className="lyra-group-member">
                                 <span className="lyra-group-member-avatar">{member.name.slice(0, 2).toUpperCase()}</span>
-                                <span>{member.name}{member.name.toLowerCase()===currentUserId.toLowerCase()?' (Bạn)':''}</span>
+                                <span>{member.name}{member.name.toLowerCase()===currentUserId.toLowerCase()?' (Bạn)':''}<small className={member.name===roomOwner?'lyra-room-owner-label':undefined}>{member.name===roomOwner?'♛ Trưởng nhóm':'Thành viên · chức vụ chưa được API cung cấp'}</small></span>
                                 <button type="button" className="lyra-group-mention" title={`Nhắc ${member.name} trong tin nhắn`} onClick={() => {
                                     setMentionRequest({id:Date.now(), text:`@${member.name} `});
                                     setDetailOpen(false);
@@ -269,9 +271,10 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
                         </>}
                         {groupTab==='settings' && <>
                         <h3>Quản lý nhóm</h3><p className="lyra-small-note">Tên nhóm: {chat.name}</p>
+                        <GroupRoleOverview owner={roomOwner} reportedOwner={reportedOwner} ownership={ownership} loading={membersLoading} onRefresh={()=>{void openDetails();}}/>
                         {roomError && roomError!==history?.error && <p role="alert" className="login-error">{roomError}</p>}
-                        {!leaveConfirm ? (
-                            <button type="button" className="lyra-group-leave-trigger" disabled={inviteBusy} onClick={() => { setRoomError(''); setLeaveConfirm(true); }}>
+                        {ownership==='owner' ? <p className="lyra-small-note">Trưởng nhóm phải chuyển quyền trước khi rời. Máy chủ chưa hỗ trợ chuyển quyền.</p> : ownership==='unknown' ? <p className="lyra-small-note">Cần xác minh trưởng nhóm trước khi rời.</p> : !leaveConfirm ? (
+                            <button type="button" className="lyra-group-leave-trigger" disabled={inviteBusy || !onLeaveRoom} onClick={() => { setRoomError(''); setLeaveConfirm(true); }}>
                                 <i className="bi bi-box-arrow-right" /> Rời nhóm
                             </button>
                         ) : (
@@ -286,7 +289,6 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
                                 </div>
                             </div>
                         )}
-                        <p className="lyra-small-note">Nếu bạn là chủ phòng, máy chủ có thể từ chối yêu cầu rời nhóm.</p>
                         </>}
                         </div>
                     </section>}

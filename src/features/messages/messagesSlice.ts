@@ -10,6 +10,8 @@ type ConversationHistoryState = {
   requestId?: string;
   requestedPage?: number;
   roomMembers?: CreatedRoomMember[];
+  roomOwner?: string;
+  roomReportedOwner?: string;
   roomMembersError?: string;
   loading: boolean;
   error: string | null;
@@ -24,7 +26,7 @@ interface MessagesState {
 
 type HistoryRejection = {message:string;roomMembers?:CreatedRoomMember[]};
 type FetchHistoryArgs = { username: string; chatId: string; page?: number; force?: boolean };
-type FetchHistoryResult = { chatId: string; page: number; messages: ChatMessage[]; roomMembers?: CreatedRoomMember[]; roomMembersError?: string };
+type FetchHistoryResult = { chatId: string; page: number; messages: ChatMessage[]; roomMembers?: CreatedRoomMember[]; roomMembersError?: string; roomOwner?: string; roomReportedOwner?: string };
 
 export const fetchPeopleChatHistory = createAsyncThunk<
     FetchHistoryResult,
@@ -48,7 +50,7 @@ export const fetchPeopleChatHistory = createAsyncThunk<
 export const fetchRoomChatHistory = createAsyncThunk<
     FetchHistoryResult, FetchHistoryArgs, {rejectValue:HistoryRejection}
 >('messages/fetchRoomChatHistory', async ({username,chatId,page=1},{rejectWithValue,signal})=>{
-  try { const result = await getRoomHistory(username,page,{signal,fallbackOnMalformed:false,fallbackOnTimeout:false}); return {chatId,page,messages:result.messages,roomMembers:result.room.user,roomMembersError:result.membersError}; }
+  try { const result = await getRoomHistory(username,page,{signal,fallbackOnMalformed:false,fallbackOnTimeout:false}); return {chatId,page,messages:result.messages,roomMembers:result.room.user,roomMembersError:result.membersError,roomOwner:result.room.owner,roomReportedOwner:result.room.reportedOwner}; }
   catch(error){return rejectWithValue({message:error instanceof Error?error.message:'Không tải được lịch sử nhóm.',...(error instanceof RoomHistoryReadError && error.members!==undefined?{roomMembers:error.members}:{})});}
 },{
   condition:({chatId,username,page=1,force=false},{getState})=>{
@@ -71,11 +73,13 @@ const messagesSlice = createSlice({
     resetMessages: () => initialState,
     // CREATE/JOIN ACK is a verified snapshot, not a response to a paginated
     // history request. Keep it available even if the history API is broken.
-    seedRoomSnapshot: (state, action:PayloadAction<{chatId:string;members:CreatedRoomMember[];messages:ChatMessage[]}>)=>{
-      const {chatId,members,messages}=action.payload;
+    seedRoomSnapshot: (state, action:PayloadAction<{chatId:string;members:CreatedRoomMember[];messages:ChatMessage[];owner?:string}>)=>{
+      const {chatId,members,messages,owner}=action.payload;
       if(!chatId.startsWith('room:')||messages.some(m=>m.chatId!==chatId||m.type!==1))return;
       const history=state.historyByChat[chatId]??{loading:false,error:null,loadedPages:[],hasMore:false};
       history.roomMembers=members;
+      history.roomOwner=owner && members.some(m=>m.name===owner)?owner:undefined;
+      history.roomReportedOwner=owner;
       history.roomMembersError=undefined;
       state.historyByChat[chatId]=history;
       const current=state.messages.filter(m=>m.chatId===chatId);
@@ -142,7 +146,7 @@ const messagesSlice = createSlice({
       delete state.historyByChat[action.payload];
     },
     invalidateHistory: (state) => {
-      for (const history of Object.values(state.historyByChat)) history.loadedPages = [];
+      for (const history of Object.values(state.historyByChat)) { history.loadedPages = []; history.roomOwner = undefined; history.roomReportedOwner = undefined; }
     },
     deleteMessage: (state, action: PayloadAction<string>) => {
       state.messages = state.messages.filter((message) => message.id !== action.payload);
@@ -226,6 +230,8 @@ const messagesSlice = createSlice({
           history.error = null;
           if (action.payload.roomMembers !== undefined) history.roomMembers = action.payload.roomMembers;
           history.roomMembersError = action.payload.roomMembersError;
+          history.roomOwner = action.payload.roomOwner;
+          history.roomReportedOwner = action.payload.roomReportedOwner;
           if (!history.loadedPages.includes(page)) history.loadedPages.push(page);
           history.loadedPages.sort((a, b) => a - b);
           if (page === Math.max(...history.loadedPages)) history.hasMore = messages.length === 50;
@@ -236,6 +242,8 @@ const messagesSlice = createSlice({
           if (!history || history.requestId !== action.meta.requestId) return;
           history.loading = false;
           history.error = action.payload?.message ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
+          history.roomOwner = undefined;
+          history.roomReportedOwner = undefined;
           // A valid roster in a named successful response can be shown even if the page is invalid.
           // Never mark the page loaded or synthesize messages.
           if (action.payload?.roomMembers !== undefined) {

@@ -65,3 +65,16 @@ export function readableGroupError(error: unknown): string {
   }
   return message || 'Thao tác nhóm chưa thực hiện được. Vui lòng thử lại.';
 }
+
+/** Server ownership metadata is informational, not an authorization token. */
+export function groupOwnership(currentUser:string, history?: {roomOwner?:string;roomReportedOwner?:string;loading:boolean;error:string|null}): 'owner'|'non_owner'|'unknown' {
+  if(!currentUser.trim() || !history || history.loading || history.error) return 'unknown';
+  const owner=history.roomOwner ?? history.roomReportedOwner;
+  if(!owner?.trim()) return 'unknown';
+  return sameGroupName(owner,currentUser)?'owner':'non_owner';
+}
+export function assertGroupCanLeave(currentUser:string, owner?:string):void {
+  const role=groupOwnership(currentUser,{roomReportedOwner:owner,loading:false,error:null});
+  if(role==='owner') throw new Error('Bạn là trưởng nhóm. Hãy chuyển quyền trưởng nhóm trước khi rời.');
+  if(role==='unknown') throw new Error('Chưa xác minh được trưởng nhóm từ máy chủ. Không thể rời nhóm lúc này.');
+}

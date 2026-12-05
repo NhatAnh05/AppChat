@@ -13,7 +13,7 @@ export const roomNameFromChatId = (id:string):string => id.startsWith('room:')?i
 export type RoomDetails = CreatedRoom;
 // The history read can succeed independently of optional/invalid roster metadata.
 // JOIN/CREATE remain strict, and a missing roster never grants membership.
-export type RoomHistoryDetails = Omit<CreatedRoom, 'user'> & {user?: CreatedRoomMember[]};
+export type RoomHistoryDetails = Omit<CreatedRoom, 'user'> & {user?: CreatedRoomMember[]; owner?: string; reportedOwner?: string};
 export type RoomHistoryFailure = {status:'error';message:string;diagnostic:RoomHistoryDiagnostic;members?:CreatedRoomMember[];rowsShape?:RoomHistoryDiagnostic};
 export type RoomHistoryDiagnostic = 'room-history-fallback' | 'room-history-ok' | 'room-history-name' | 'room-history-data' | 'room-history-rows' | 'room-history-row-scope' | 'room-history-row-invalid' | 'room-history-members' | 'room-history-rejected' | 'room-history-timeout' | 'room-history-rows-missing' | 'room-history-rows-null' | 'room-history-rows-string' | 'room-history-rows-object' | 'room-history-rows-other';
 export type RoomResult = {status:'success'; room:RoomDetails} | {status:'error'; message:string};
@@ -107,11 +107,11 @@ export function roomHistoryPayload(value:unknown,depth=0):Record<string,unknown>
   }
   const name=named[0].name;
   if(typeof name!=='string'||named.some(source=>typeof source.name!=='string'||source.name.trim().toLowerCase()!==name.trim().toLowerCase()))return null;
-  const fields=[...historyFields,...rosterFields];
+  const fields=[...historyFields,...rosterFields,'own'];
   const merged:Record<string,unknown>={name};
   for(const source of candidates)for(const key of fields)if(Object.hasOwn(source,key)){
     if(Object.hasOwn(merged,key)){
-      if((rosterFields as readonly string[]).includes(key)){merged[key]=null;continue;}
+      if(key==='own' || (rosterFields as readonly string[]).includes(key)){merged[key]=null;continue;}
       return null;
     }
     merged[key]=source[key];
@@ -160,7 +160,11 @@ export function parseRoomHistoryResponse(input:unknown, name:string):
     return {status:'error',message:`Lịch sử nhóm: chatMess phải là mảng tin nhắn hợp lệ (máy chủ trả ${description}).`,diagnostic:'room-history-rows',rowsShape,
       ...(frame.status==='success' && user!==null?{members:user}:{})};
   }
-  const room:RoomHistoryDetails={name:data.name.trim(),chatMess:rows,...(user!==null?{user}:{})};
+  // Ownership metadata can be present even when the roster is incomplete.
+  // Keep it separate from the stricter roster-verified owner.
+  const reportedOwner=frame.status==='success' && typeof data.own==='string' && data.own.trim() ? data.own.trim() : undefined;
+  const owner=reportedOwner && user?.some(member=>member.name===reportedOwner) ? reportedOwner : undefined;
+  const room:RoomHistoryDetails={name:data.name.trim(),chatMess:rows,...(user!==null?{user}:{}),...(owner?{owner}:{}),...(reportedOwner?{reportedOwner}:{})};
   const messages:ChatMessage[]=[];
   for(const item of room.chatMess){
     const outer=record(item);const row=outer && !('name' in outer)?record(outer.data):outer;

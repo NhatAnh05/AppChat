@@ -1894,3 +1894,27 @@ body { letter-spacing: 0; }
 .lyra-room-history-warning>div{flex:1;min-width:0;overflow-wrap:anywhere}.lyra-room-history-warning strong,.lyra-room-history-warning span{display:block}.lyra-room-history-warning details{font-size:11px;margin-top:4px}.lyra-room-history-warning summary{cursor:pointer}.lyra-room-history-warning button{border:1px solid #d6bd87;border-radius:7px;background:transparent;color:inherit;cursor:pointer;padding:5px 9px;white-space:nowrap}
 .lyra-workspace .lyra-composer-uncertain{background:#fff9ed;color:#77521d;border-color:#e8d7ae}
 .lyra-workspace.theme-dark .lyra-room-history-warning,.lyra-workspace.theme-dark .lyra-composer-uncertain{background:#3b3022;color:#f3d59e;border-color:#806743}
+
+/* Verified ownership and server-dependent role policy. */
+.lyra-group-member>span>small.lyra-room-owner-label{color:#84601b;font-weight:700}
+.lyra-role-overview{border:1px solid #cbdcd3;border-radius:10px;padding:12px;margin:12px 0;overflow-wrap:anywhere}
+.lyra-role-overview h3{margin:0 0 8px}.lyra-role-overview p{margin:6px 0}
+.lyra-role-overview dl{margin:12px 0}.lyra-role-overview dt{font-weight:700;margin-top:9px}.lyra-role-overview dd{margin:3px 0 0;font-size:12px;line-height:1.5}
+.theme-dark .lyra-role-overview{border-color:#40554c}.theme-dark .lyra-group-member>span>small.lyra-room-owner-label{color:#e9c77a}
+
+/* Compact role-aware group management; disabled actions are intentionally inert. */
+.lyra-group-admin-head{display:flex;align-items:center;gap:10px;min-width:0}
+.lyra-group-admin-head>div{flex:1;min-width:0}
+.lyra-group-admin-head h3{font-size:14px;margin:0}
+.lyra-group-admin-head p{font-size:12px;margin:4px 0 0}
+.lyra-group-admin-icon{display:grid;place-items:center;flex:0 0 36px;height:36px;background:#dceee6;color:#176c59;border-radius:10px;font-size:18px}
+.lyra-group-admin-refresh{border:1px solid currentColor;border-radius:8px;padding:7px;background:transparent;color:inherit;cursor:pointer}
+.lyra-role-overview h4{font-size:12px;margin:16px 0 8px;font-weight:700}
+.lyra-group-admin-actions{display:grid;gap:6px}
+.lyra-group-admin-actions button{display:flex;align-items:center;gap:10px;text-align:left;width:100%;border:1px solid #dce5e0;background:transparent;color:inherit;border-radius:8px;padding:10px;min-width:0}
+.lyra-group-admin-actions button>span{flex:1;min-width:0;display:grid;gap:3px}
+.lyra-group-admin-actions button strong{font-size:12px}.lyra-group-admin-actions button small{font-size:11px;font-weight:400}
+.lyra-group-admin-actions button.danger{color:#aa4545;border-color:#e8cdcd}
+.lyra-group-admin-actions button:disabled,.lyra-group-card-actions button:disabled{cursor:not-allowed;opacity:.7;filter:none}
+.lyra-group-action-note{font-size:11px;line-height:1.5;margin:8px 0 0;color:inherit;opacity:.8}
+.theme-dark .lyra-group-admin-actions button{border-color:#40554c}.theme-dark .lyra-group-admin-actions button.danger{color:#f1a0a0;border-color:#754c4c}

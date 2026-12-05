@@ -16,9 +16,9 @@ import { AuthInitializer } from "./features/auth/AuthInitializer";
 import { contactService } from "./services/contactService";
 import { createRoom } from "./services/createRoomService.ts";
 import { resolveRoomJoinInput } from "./services/groupInvitation.ts";
-import { joinRoom, leaveRoom } from "./services/roomChatService.ts";
+import { getRoomHistory, joinRoom, leaveRoom } from "./services/roomChatService.ts";
 import { mapRoomMessage, roomChatId, parseRoomHistoryResponse } from "./services/roomChatProtocol.ts";
-import { makeGroupContact, readableGroupError, sameGroupName } from "./services/groupManagement.ts";
+import { assertGroupCanLeave, makeGroupContact, readableGroupError, sameGroupName } from "./services/groupManagement.ts";
 import type { UserListItem } from "./services/contactService";
 import {setContactsError, setContactsLoading, setFriends, setGroups, addGroup, removeGroup} from "./features/contacts/contactsSlice";
 import { seedRoomSnapshot, addMessage, fetchPeopleChatHistory, fetchRoomChatHistory, importLocalMessages, clearConversationMessages } from "./features/messages/messagesSlice";
@@ -476,6 +476,10 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
 
     const leaveGroupFromDashboard = async (roomName: string) => {
         assertCurrentSession(session);
+        // Re-read ownership before any leave, including the group dashboard.
+        const result=await getRoomHistory(roomName,1,{fallbackOnMalformed:false,fallbackOnTimeout:false});
+        assertCurrentSession(session);
+        assertGroupCanLeave(currentUserId,result.room.owner??result.room.reportedOwner);
         await leaveRoom(roomName);
         assertCurrentSession(session);
         onGroupLeft(roomName);
@@ -522,7 +526,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 dispatch(addGroup(contact));
                 const snapshot=parseRoomHistoryResponse({event:'CHAT_PEOPLE_GET_MES',status:'success',data:created},created.name);
                 // CREATE/JOIN confirmed the roster independently; only use validated rows.
-                dispatch(seedRoomSnapshot({chatId:roomChatId(created.name),members:created.user,messages:snapshot?.status==='success'?snapshot.messages:[]}));
+                dispatch(seedRoomSnapshot({chatId:roomChatId(created.name),members:created.user,owner:composeMode==='group'?currentUserId:undefined,messages:snapshot?.status==='success'?snapshot.messages:[]}));
                 for(const entry of roomBuffer.drain(store.getState().contacts.groups.map(group=>group.id))) {
                     const group=store.getState().contacts.groups.find(g=>sameGroupName(g.id,entry.message.to));
                     if(group)publishRoomMessage(entry.message,group,entry.receivedAt);
@@ -685,6 +689,9 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     {activeSection === "Cuộc gọi" ? <div className="feature-placeholder"><i className="bi bi-telephone"/><h2>Cuộc gọi</h2><p>Máy chủ hiện chưa cung cấp API gọi thoại/video. Không thể thực hiện cuộc gọi thực.</p></div>
                         : activeSection === "Nhóm" && !selectedChat ? <GroupDashboard
                             groups={groups}
+                            currentUserId={currentUserId}
+                            historyByChat={historyByChat}
+                            onCheckRole={(name)=>{void dispatch(fetchRoomChatHistory({username:name,chatId:roomChatId(name),page:1,force:true}));}}
                             loading={contactsLoading}
                             error={contactsError}
                             onCreate={() => openCompose('group')}
@@ -700,7 +707,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                                                 presenceError={presenceError} presenceChecking={presenceChecking}
                                                 onCheckPresence={checkSelectedPresence}
                                                 onOpenApiLog={() => {setApiLogs([...apiLogBuffer.current]);setApiLogOpen(true);}}
-                                                onRoomLeft={onGroupLeft}
+                                                onLeaveRoom={leaveGroupFromDashboard}
                                                 unreadCount={unreadTotal} onOpenNotifications={() => setNotificationsOpen(true)}
                                                 onCompose={() => openCompose("people")} onOpenSettings={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}}/>
                                 </>}

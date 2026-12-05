@@ -1,13 +1,19 @@
 import { useMemo, useState } from 'react';
 import { makeRoomInviteCode, makeRoomInviteLink } from "../services/groupInvitation.ts";
+import { roomChatId } from '../services/roomChatProtocol.ts';
+import type { RootState } from '../store/store.ts';
 import type { ContactEntry } from '../types/contact.ts';
 import {
   filterAndSortGroups,
+  groupOwnership,
   readableGroupError,
 } from '../services/groupManagement.ts';
 
 type GroupDashboardProps = {
   groups: ContactEntry[];
+  currentUserId: string;
+  historyByChat: RootState['messages']['historyByChat'];
+  onCheckRole: (name:string)=>void;
   loading: boolean;
   error: string | null;
   onCreate: () => void;
@@ -23,6 +29,7 @@ type GroupDashboardProps = {
  */
 export function GroupDashboard({
   groups,
+  currentUserId, historyByChat, onCheckRole,
   loading,
   error,
   onCreate,
@@ -55,7 +62,7 @@ export function GroupDashboard({
   };
 
   const confirmLeave = async () => {
-    if (!confirmRoom || leavingRoom) return;
+    if (!confirmRoom || leavingRoom || groupOwnership(currentUserId,historyByChat[roomChatId(confirmRoom)])!=='non_owner') return;
     const name = confirmRoom;
     setLeavingRoom(name);
     setFeedback(null);
@@ -135,13 +142,16 @@ export function GroupDashboard({
         </div>
       ) : (
         <div className="lyra-groups-grid">
-          {visibleGroups.map(group => (
+          {visibleGroups.map(group => {
+            const history=historyByChat[roomChatId(group.name)];
+            const ownership=groupOwnership(currentUserId,history);
+            return (
             <article className="lyra-group-card" key={group.id}>
               <div className="lyra-group-card-main">
                 <span className="lyra-group-avatar" aria-hidden="true">{group.initials}</span>
                 <div>
                   <h3 title={group.name}>{group.name}</h3>
-                  <p><i className="bi bi-chat-dots" /> Nhóm đang tham gia</p>
+                  <p><i className={`bi bi-${ownership==='owner'?'crown':'people'}`} /> {ownership==='owner'?'Trưởng nhóm':ownership==='non_owner'?'Nhóm đang tham gia':'Chưa xác minh quyền'}</p>
                 </div>
               </div>
               <div className="lyra-group-card-actions">
@@ -152,12 +162,17 @@ export function GroupDashboard({
                   <i className="bi bi-clipboard" /> Mã mời
                 </button>
                 <button type="button" onClick={() => void copyRoom(group.name,"link")}><i className="bi bi-link-45deg" /> Link mời</button>
-                <button type="button" className="danger" onClick={() => { setConfirmRoom(group.name); setFeedback(null); }}>
+                {ownership==='owner' ? <>
+                  <button type="button" className="danger" disabled title="Máy chủ chưa hỗ trợ xóa nhóm"><i className="bi bi-trash3" /> Xóa nhóm</button>
+                  <button type="button" disabled title="Máy chủ chưa hỗ trợ chuyển quyền"><i className="bi bi-person-gear" /> Chuyển quyền</button>
+                </> : ownership==='unknown' ? <button type="button" disabled={history?.loading} onClick={()=>onCheckRole(group.name)}><i className="bi bi-shield-check" /> {history?.loading?'Đang xác minh...':'Kiểm tra quyền'}</button> : <button type="button" className="danger" onClick={() => { setConfirmRoom(group.name); setFeedback(null); }}>
                   <i className="bi bi-box-arrow-right" /> Rời nhóm
-                </button>
+                </button>}
               </div>
+              {ownership==='owner' && <p className="lyra-group-action-note">Chỉ trưởng nhóm được xóa nhóm. Máy chủ chưa hỗ trợ xóa hoặc chuyển quyền.</p>}
+              {ownership==='unknown' && <p className="lyra-group-action-note">Làm mới quyền trước khi quản lý hoặc rời nhóm.</p>}
             </article>
-          ))}
+          );})}
         </div>
       )}
 
@@ -170,7 +185,7 @@ export function GroupDashboard({
             {feedback?.type === 'error' && <p role="alert" className="lyra-groups-alert error">{feedback.text}</p>}
             <div className="lyra-modal-actions">
               <button type="button" disabled={Boolean(leavingRoom)} onClick={() => setConfirmRoom(null)}>Ở lại nhóm</button>
-              <button type="button" className="lyra-confirm-leave-button" disabled={Boolean(leavingRoom)} onClick={() => void confirmLeave()}>
+              <button type="button" className="lyra-confirm-leave-button" disabled={Boolean(leavingRoom)||groupOwnership(currentUserId,historyByChat[roomChatId(confirmRoom)])!=='non_owner'} onClick={() => void confirmLeave()}>
                 {leavingRoom ? 'Đang chờ xác nhận...' : 'Xác nhận rời nhóm'}
               </button>
             </div>
