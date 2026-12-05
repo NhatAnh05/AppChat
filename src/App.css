@@ -1869,3 +1869,28 @@ body { letter-spacing: 0; }
 .lyra-room-invite-message {display:grid;gap:7px;max-width:300px;overflow-wrap:anywhere;}
 .lyra-room-invite-message a {padding:6px 12px;border:1px solid currentColor;border-radius:8px;color:inherit;text-align:center;text-decoration:none;font-weight:600;}
 .lyra-room-invite-message small {font-size:10px;opacity:.85;}
+
+/* Group details: fixed header/footer, single scroll area and separate tabs. */
+.lyra-workspace .lyra-group-detail-card{width:min(560px,100%);max-width:560px;max-height:calc(100dvh - 32px);display:flex;flex-direction:column;overflow:hidden;padding:0;text-align:left;min-height:0}
+.lyra-group-dialog-header{display:flex;gap:12px;align-items:center;padding:16px 20px;border-bottom:1px solid #dce9e3;flex:none}
+.lyra-group-dialog-header>.lyra-group-member-avatar{width:44px;height:44px;flex:none;font-size:16px}
+.lyra-group-dialog-header>div{flex:1;min-width:0}.lyra-group-dialog-header h2{margin:0;overflow-wrap:anywhere}.lyra-group-dialog-header small{color:#68847b;font-size:12px}
+.lyra-group-dialog-header .lyra-icon-close{flex:none}
+.lyra-group-detail-card .lyra-group-members{display:flex;flex-direction:column;min-height:0;flex:1;margin:0;text-align:left}
+.lyra-group-tabs{display:flex;gap:4px;padding:10px 16px;border-bottom:1px solid #dce9e3;flex:none}
+.lyra-group-tabs button{flex:1;min-width:0;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;padding:9px 5px;font-size:12px;cursor:pointer}
+.lyra-group-tabs button[aria-pressed=true]{background:#dcefe7;color:#145e4c;border-color:#c6e1d5;font-weight:700}
+.lyra-group-tab-content{overflow-y:auto;min-height:0;padding:16px 20px;overscroll-behavior:contain}
+.lyra-group-detail-card .lyra-group-member-list,.lyra-group-detail-card .lyra-invite-friends{max-height:none;overflow:visible}
+.lyra-group-detail-card .lyra-group-member{padding:10px;min-height:46px;gap:10px}.lyra-group-member>span:nth-child(2){min-width:0;overflow-wrap:anywhere}.lyra-group-member>span>small{display:block;font-size:10px;color:#68847b}
+.lyra-observed-roster{margin-top:18px;border-top:1px solid #dce9e3;padding-top:12px}.lyra-observed-roster h3{margin:0;font-size:14px}.lyra-observed-roster p{font-size:12px;color:#68847b}.lyra-observed-roster .lyra-group-member{margin-top:6px}
+.lyra-group-detail-card .lyra-main-action{margin:0;width:calc(100% - 40px);align-self:center;flex:none;margin-bottom:16px}
+.lyra-group-detail-card .lyra-group-invitation{margin:0}.lyra-group-detail-card .lyra-group-invitation h3{margin:8px 0}
+.lyra-workspace.theme-dark .lyra-group-dialog-header,.lyra-workspace.theme-dark .lyra-group-tabs,.lyra-workspace.theme-dark .lyra-observed-roster{border-color:#416758}
+.lyra-workspace.theme-dark .lyra-group-dialog-header small,.lyra-workspace.theme-dark .lyra-observed-roster p,.lyra-workspace.theme-dark .lyra-group-member>span>small{color:#b8d6c8}
+.lyra-workspace.theme-dark .lyra-group-tabs button[aria-pressed=true]{background:#214e40;color:#e5fff1;border-color:#416758}
+@media(max-width:480px){.lyra-workspace .lyra-group-detail-card{max-height:calc(100dvh - 16px)}.lyra-group-tab-content{padding:12px}.lyra-group-dialog-header{padding:12px}.lyra-group-tabs{padding:6px}.lyra-group-tabs button{font-size:11px}}
+.lyra-room-history-warning{display:flex;align-items:flex-start;gap:10px;margin:8px 0 14px;padding:10px 12px;border:1px solid #e8d7ae;border-radius:10px;background:#fff9ed;color:#77521d;font-size:12px;flex-shrink:0}
+.lyra-room-history-warning>div{flex:1;min-width:0;overflow-wrap:anywhere}.lyra-room-history-warning strong,.lyra-room-history-warning span{display:block}.lyra-room-history-warning details{font-size:11px;margin-top:4px}.lyra-room-history-warning summary{cursor:pointer}.lyra-room-history-warning button{border:1px solid #d6bd87;border-radius:7px;background:transparent;color:inherit;cursor:pointer;padding:5px 9px;white-space:nowrap}
+.lyra-workspace .lyra-composer-uncertain{background:#fff9ed;color:#77521d;border-color:#e8d7ae}
+.lyra-workspace.theme-dark .lyra-room-history-warning,.lyra-workspace.theme-dark .lyra-composer-uncertain{background:#3b3022;color:#f3d59e;border-color:#806743}

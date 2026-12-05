@@ -89,20 +89,20 @@ test('P1.08: late online reply after timeout cannot resolve the next user check'
  const old=await login();try{await assert.rejects(userService.checkUserOnline('bob'),/không phản hồi/);const pending=userService.checkUserOnline('carol');const fresh=await recover(old);assert.equal(event(fresh),'CHECK_USER_ONLINE');old.receive({event:'CHECK_USER_ONLINE',status:'success',data:{status:true}});fresh.receive({event:'CHECK_USER_ONLINE',status:'success',data:{status:false}});assert.equal(await pending,false);}finally{disconnectLoginSession();}
 });
 
-test('Hotfix: room history timeout tries legacy alias only on a fresh authenticated socket',async()=>{
+test('Hotfix: room history timeout tries Excel alias only on a fresh authenticated socket',async()=>{
   const old=await login();
   try {
     const p=getRoomHistory('Team',1,{timeoutMs:60});
-    await tick();assert.equal(event(old),'CHAT_PEOPLE_GET_MES');
+    await tick();assert.equal(event(old),'GET_ROOM_CHAT_MES');
     const deadline=Date.now()+1500;
     while(Socket.instances.at(-1)===old && Date.now()<deadline)await new Promise(r=>setTimeout(r,5));
     const fresh=await recover(old);
-    assert.equal(event(fresh),'GET_ROOM_CHAT_MES');
-    old.receive(history({name:'Team',user:[{id:1,name:'alice'}],chatMess:[row(91,'bob','Team','old',1)]},'GET_ROOM_CHAT_MES'));
-    fresh.receive(history({data:{name:' Team ',user:[{id:'1',name:'alice'}],chatMess:[row(92,'bob','Team','new','1')]}},'CHAT_PEOPLE_GET_MES'));
+    assert.equal(event(fresh),'CHAT_PEOPLE_GET_MES');
+    old.receive(history({name:'Team',user:[{id:1,name:'alice'}],chatMess:[row(91,'bob','Team','old',1)]},'CHAT_PEOPLE_GET_MES'));
+    fresh.receive(history({data:{name:' Team ',user:[{id:'1',name:'alice'}],chatMess:[row(92,'bob','Team','new','1')]}},'GET_ROOM_CHAT_MES'));
     assert.equal((await p).messages[0].id,'92');
-    const next=getRoomHistory('Team',2);await tick();assert.equal(event(fresh),'GET_ROOM_CHAT_MES');
-    fresh.receive(history({name:'Team',user:[{id:1,name:'alice'}],chatMess:[]},'CHAT_PEOPLE_GET_MES'));
+    const next=getRoomHistory('Team',2);await tick();assert.equal(event(fresh),'CHAT_PEOPLE_GET_MES');
+    fresh.receive(history({name:'Team',user:[{id:1,name:'alice'}],chatMess:[]},'GET_ROOM_CHAT_MES'));
     assert.deepEqual((await next).messages,[]);
   }finally{disconnectLoginSession();}
 });

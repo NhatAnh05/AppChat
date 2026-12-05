@@ -13,6 +13,7 @@ import { enqueueChatSend } from './chatSendQueue.ts';
 type Options={fallbackOnTimeout?:boolean;fallbackOnMalformed?:boolean;timeoutMs?:number;signal?:AbortSignal;knownMessageIds?:readonly string[]};
 const groupAcknowledged = new WeakMap<WebSocket, Set<string>>();
 const TIMEOUT=10000;
+const GROUP_ACK_TIMEOUT=4000;
 export class RoomHistoryReadError extends Error {
   readonly members: RoomHistoryFailure['members'];
   constructor(failure:RoomHistoryFailure) { super(failure.message); this.members=failure.members; }
@@ -42,7 +43,7 @@ async function request<T>(event:string,payload:object,interpret:(frame:WebSocket
     const succeed=(value:T)=>{if(ended)return;ended=true;cleanup();resolve(value)};
     let sent=false;
     const abort=()=>{if(sent)quarantineResponse(socket,channel);fail(new Error('Đã hủy thao tác.'));};
-    const timer=setTimeout(()=>{quarantineResponse(socket,channel);fail(event==='SEND_CHAT' ? new UnconfirmedSendError('Máy chủ chưa xác nhận tin nhóm. Kiểm tra lịch sử trước khi gửi lại.') : new Error(`Máy chủ chưa xác nhận ${event}.`));},options.timeoutMs??TIMEOUT);
+    const timer=setTimeout(()=>{quarantineResponse(socket,channel);if(event==='SEND_CHAT')websocketService.diagnostic('SEND_CHAT','ack-timeout');fail(event==='SEND_CHAT' ? new UnconfirmedSendError('Máy chủ chưa xác nhận tin nhóm. Kiểm tra lịch sử trước khi gửi lại.') : new Error(`Máy chủ chưa xác nhận ${event}.`));},options.timeoutMs??(event==='SEND_CHAT'?GROUP_ACK_TIMEOUT:TIMEOUT));
     offMsg=websocketService.on(event,frame=>{
       if(websocketService.getSocket()!==socket||!websocketService.isAuthenticated()){
         fail(new Error('Phiên đăng nhập đã thay đổi.'));return;
@@ -120,7 +121,7 @@ export async function sendRoomMessage(rawName:string,content:string,options:Opti
       if(row?.type===0||row?.type==='0'||row?.type==='people'||typeof row?.to==='string'&&row.to.trim().toLowerCase()!==name.toLowerCase()||typeof row?.name==='string'&&row.name.trim().toLowerCase()!==getAuthenticatedUsername()?.trim().toLowerCase())return null;
     }
     const result=parseRoomSendResponse(frame,name,content);
-    if(!result)return null;
+    if(!result){if(frame.status==='success')websocketService.diagnostic('SEND_CHAT','ack-incomplete');return null;}
     if(result.status==='error')throw new Error(result.message);
     const user=getAuthenticatedUsername();
     if(!user || result.message.senderId.toLowerCase()!==user.toLowerCase())return null;

@@ -1,4 +1,5 @@
-import { makeRoomInviteLink, parseRoomInviteMessage } from "../services/groupInvitation.ts";
+import { Link } from "react-router-dom";
+import { makeRoomInvitePath, parseRoomInviteMessage } from "../services/groupInvitation.ts";
 import MediaViewer from "./MediaViewer";
 import type { LyraMedia } from "../services/mediaMessage";
 import MediaAttachment from "./MediaAttachment";
@@ -67,7 +68,7 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
                 </div>})}
               </div>)}
               {media.caption && <p className="message-content">{media.caption}</p>}
-            </div> : invite ? <div className="lyra-room-invite-message"><strong>Lời mời tham gia nhóm</strong><span>{invite.name}</span><a href={makeRoomInviteLink(invite.name,window.location.origin)}>Xem lời mời / Tham gia</a><small>Mã mời: {invite.code}</small></div> : <p className="message-content">{displayContent}</p>}
+            </div> : invite ? <div className="lyra-room-invite-message"><strong>Lời mời tham gia nhóm</strong><span>{invite.name}</span><Link to={makeRoomInvitePath(invite.name)}>Xem lời mời / Tham gia</Link><small>Mã mời: {invite.code}</small></div> : <p className="message-content">{displayContent}</p>}
           </div>
           <div className="lyra-message-actions">
             <button type="button" disabled={!stableId} onClick={onReply} title="Trả lời tin nhắn" aria-label="Trả lời tin nhắn"><i className="bi bi-reply" /></button>

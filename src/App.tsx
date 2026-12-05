@@ -85,12 +85,18 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const [composeMode, setComposeMode] = useState<"people" | "group" | "join">(initialInvite ? "join" : "people");
     const [composeValue, setComposeValue] = useState(initialInvite?.slice(0,450) ?? "");
     const [composeBusy, setComposeBusy] = useState(false);
-    useEffect(() => {
-        if (!initialInvite) return;
-        // Invite URL only prefills the form, never automatically joins.
-        navigate("/chat", {replace:true});
-    }, [initialInvite,navigate]);
     const [composeError, setComposeError] = useState("");
+    useEffect(() => {
+        if (!initialInvite || composeBusy) return;
+        // React Router links keep the authenticated socket and Redux workspace alive.
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- Prefill from an external navigation, including links clicked inside an already mounted chat.
+        setComposeMode("join");
+        setComposeValue(initialInvite.slice(0,450));
+        setComposeError("");
+        setComposeOpen(true);
+        // Consume only after opening the confirmation UI, never auto JOIN_ROOM.
+        navigate("/chat", {replace:true});
+    }, [initialInvite,composeBusy,navigate]);
     let joinPreview='';
     if(composeMode==='join'&&composeValue.trim()) {
         try{joinPreview=resolveRoomJoinInput(composeValue);}catch{/* validation on submit */}
@@ -499,7 +505,17 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         try {
             if (composeMode === "group" || composeMode === "join") {
                 // The group is added only after CREATE_ROOM / JOIN_ROOM success from Backend.
-                const created = composeMode === "group" ? await createRoom(value) : await joinRoom(resolveRoomJoinInput(value));
+                const roomName = composeMode === "join" ? resolveRoomJoinInput(value) : value;
+                // GET_USER_LIST and successful JOIN/CREATE are the only sources of groups.
+                // An already confirmed member can open the room without a duplicate JOIN.
+                const existing = composeMode === "join" ? store.getState().contacts.groups.find(g=>sameGroupName(g.id,roomName)) : undefined;
+                if (existing) {
+                    openGroup(existing);
+                    setComposeOpen(false);
+                    setComposeValue("");
+                    return;
+                }
+                const created = composeMode === "group" ? await createRoom(roomName) : await joinRoom(roomName);
                 assertCurrentSession(session);
                 const contact = makeGroupContact(created);
                 groupRevision.current++;

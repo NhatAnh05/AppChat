@@ -48,7 +48,7 @@ export const fetchPeopleChatHistory = createAsyncThunk<
 export const fetchRoomChatHistory = createAsyncThunk<
     FetchHistoryResult, FetchHistoryArgs, {rejectValue:HistoryRejection}
 >('messages/fetchRoomChatHistory', async ({username,chatId,page=1},{rejectWithValue,signal})=>{
-  try { const result = await getRoomHistory(username,page,{signal}); return {chatId,page,messages:result.messages,roomMembers:result.room.user,roomMembersError:result.membersError}; }
+  try { const result = await getRoomHistory(username,page,{signal,fallbackOnMalformed:false,fallbackOnTimeout:false}); return {chatId,page,messages:result.messages,roomMembers:result.room.user,roomMembersError:result.membersError}; }
   catch(error){return rejectWithValue({message:error instanceof Error?error.message:'Không tải được lịch sử nhóm.',...(error instanceof RoomHistoryReadError && error.members!==undefined?{roomMembers:error.members}:{})});}
 },{
   condition:({chatId,username,page=1,force=false},{getState})=>{
@@ -241,7 +241,7 @@ const messagesSlice = createSlice({
           if (action.payload?.roomMembers !== undefined) {
             history.roomMembers = action.payload.roomMembers;
             history.roomMembersError = undefined;
-          } else history.roomMembersError = history.error;
+          } else history.roomMembersError = 'Chưa lấy được danh sách thành viên từ máy chủ.';
         });
   },
 });

@@ -1,7 +1,7 @@
 import { sessionQueue, assertCurrentSession, currentSessionSignal } from './sessionScope.ts';
 /**
- * Excel rows 11/12 specify CHAT_PEOPLE_GET_MES for both histories.
- * Try the room alias once after timeout or invalid history shape on a fresh authenticated socket.
+ * The live room API uses GET_ROOM_CHAT_MES; the Excel event remains an alternate.
+ * Optional timeout/malformed fallback uses a fresh authenticated socket.
  * Responses have no request ID, so both history types share one queue.
  */
 import { getAuthenticatedUsername } from './loginService.ts';
@@ -11,7 +11,7 @@ import { sameChatUser } from './serverMessage.ts';
 import { websocketService, type WebSocketMessage } from './websocket.ts';
 import { CHAT_HISTORY_EVENT, ROOM_HISTORY_EVENT } from './chatApiEvents.ts';
 import { withApiProbeGate } from './apiProbeGate.ts';
-import { parseRoomHistoryResponse } from './roomChatProtocol.ts';
+import { parseRoomHistoryResponse, roomHistoryPayload } from './roomChatProtocol.ts';
 
 export const HISTORY_EVENT = CHAT_HISTORY_EVENT;
 const ROOM_EVENT = ROOM_HISTORY_EVENT;
@@ -50,7 +50,7 @@ export function resetHistoryCompatibility(): void {
   preferredEvent.clear();
 }
 
-export function historyEventCandidates(kind: HistoryKind, excel = preferExcelApi(kind === 'room')): string[] {
+export function historyEventCandidates(kind: HistoryKind, excel = preferExcelApi()): string[] {
   const first = preferredEvent.get(kind) ?? (excel ? HISTORY_EVENT : ALTERNATES[kind]);
   return [...new Set([first, HISTORY_EVENT, ALTERNATES[kind]])];
 }
@@ -62,7 +62,7 @@ export function unwrapHistoryData(data: unknown): unknown {
   for (let depth=0;depth<2;depth++) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) break;
     const record=value as Record<string,unknown>;
-    if ('name' in record || 'chatMess' in record || !('data' in record)) break;
+    if ('name' in record || 'chatMess' in record || 'chatData' in record || !('data' in record)) break;
     value=record.data;
   }
   return value;
@@ -79,7 +79,7 @@ function isActionNotExitResponse(message: WebSocketMessage): boolean {
 export function historyResponseMatches(message: WebSocketMessage, kind: HistoryKind, name: string, currentUser?: string): boolean {
   if (message.event === ROOM_EVENT && kind !== 'room') return false;
   if (message.event !== HISTORY_EVENT && message.event !== ALTERNATES[kind]) return false;
-  const data = unwrapHistoryData(message.data);
+  const data = kind==='room'?roomHistoryPayload(message.data)??unwrapHistoryData(message.data):unwrapHistoryData(message.data);
   if (message.status === 'error') {
     // Some deployments include the queried name in errors. Never accept a
     // different named conversation; unnamed errors remain serialized.
@@ -137,7 +137,7 @@ export function requestChatHistory(name: string, page: number, kind: HistoryKind
               return;
             }
             if (isActionNotExitResponse(response)) { finish(new Error('ACTION_NOT_EXIT')); return; }
-            if (historyResponseMatches(response, kind, name, currentUser)) finish(undefined, {...response,data:unwrapHistoryData(response.data)});
+            if (historyResponseMatches(response, kind, name, currentUser)) finish(undefined, {...response,data:kind==='room'?response.data:unwrapHistoryData(response.data)});
             else if(kind==='room' && (response.event===ROOM_EVENT || response.event===HISTORY_EVENT)) {
               const data=unwrapHistoryData(response.data);
               if(data && typeof data==='object' && !Array.isArray(data)) websocketService.diagnostic('GET_ROOM_CHAT_MES','name' in data?'room-history-name':'room-history-data');
@@ -171,7 +171,14 @@ export function requestChatHistory(name: string, page: number, kind: HistoryKind
           if(malformed && frame.status==='success' && (result?.status==='success'&&result.room.user===undefined || result?.status==='error'&&result.diagnostic==='room-history-rows'&&result.members===undefined)) {
             const previous=parseRoomHistoryResponse(malformed,name);
             if(previous?.status==='error'&&previous.members!==undefined && frame.data && typeof frame.data==='object'&&!Array.isArray(frame.data)) {
-              frame.data={...frame.data,user:previous.members};
+              const normalized=roomHistoryPayload(frame.data);
+              if(normalized){
+                const {user:oldUser,users:oldUsers,members:oldMembers,userList:oldUserList,...rest}=normalized;
+                // The current roster was already proven missing/invalid by the parser.
+                // Keep only the prior verified same-room roster, not malformed aliases.
+                void oldUser;void oldUsers;void oldMembers;void oldUserList;
+                frame.data={...rest,user:previous.members};
+              }
               result=parseRoomHistoryResponse(frame,name);
             }
           }

@@ -1,3 +1,4 @@
+import { isHistoryUnsupported } from "../services/chatHistoryTransport.ts";
 import VoicePreview from "./VoicePreview";
 import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '../services/sessionScope.ts';
 import { type FormEvent, useState, useEffect, useRef } from "react";
@@ -103,6 +104,7 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
 
   const linkedHistory = hasLinkedServerHistory(messages, chatId, uncertainId);
   const visibleError = linkedHistory ? '' : inputError;
+  const groupUncertain = isGroup && Boolean(uncertainId) && messages.some(m=>m.chatId===chatId&&m.id===uncertainId&&m.sendStatus==='unconfirmed');
 
   const sendContent = async (value: string, clearInput = false, session = workspaceSession) => {
     assertCurrentSession(session);
@@ -137,7 +139,7 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
           setUncertainId(optimisticId);
           if(clearInput || replyTo)onCancelReply?.();
           const args={username:isGroup?roomNameFromChatId(chatId):chatId,chatId,page:1,force:true};
-          void dispatch(isGroup?fetchRoomChatHistory(args):fetchPeopleChatHistory(args));
+          if (!isHistoryUnsupported(isGroup?'room':'people',args.username)) void dispatch(isGroup?fetchRoomChatHistory(args):fetchPeopleChatHistory(args));
         } else if (clearInput) setContent(previous => previous || content);
       }
       throw error;
@@ -213,8 +215,8 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
   return (
       <form className={`message-input-container ${replyTo || visibleError ? "has-reply" : ""}`} onSubmit={handleSubmit}
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={dropMedia}>
-        {visibleError && <div className="lyra-composer-error" role="alert">
-          <span>{visibleError}</span>
+        {visibleError && <div className={`lyra-composer-error${groupUncertain?' lyra-composer-uncertain':''}`} role={groupUncertain?'status':'alert'}>
+          <span>{groupUncertain?'Chưa có xác nhận từ máy chủ. Không gửi lại ngay để tránh trùng tin.':visibleError}</span>
           <button type="button" onClick={() => setInputError('')} aria-label="Đóng thông báo lỗi">×</button>
         </div>}
         {replyTo && <div className="lyra-reply-composer" aria-label="Đang trả lời tin nhắn">

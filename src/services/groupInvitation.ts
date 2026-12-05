@@ -15,10 +15,12 @@ export function decodeRoomInviteCode(code:string):string {
     return name;
   } catch { throw new Error('Mã mời nhóm không hợp lệ.'); }
 }
+export function makeRoomInvitePath(name:string):string {
+  return '/chat?'+new URLSearchParams({invite:makeRoomInviteCode(name)}).toString();
+}
 export function makeRoomInviteLink(name:string,origin:string):string {
-  const url=new URL('/chat',origin);
+  const url=new URL(makeRoomInvitePath(name),origin);
   if(!['http:','https:'].includes(url.protocol))throw new Error('Địa chỉ ứng dụng không hợp lệ.');
-  url.searchParams.set('invite',makeRoomInviteCode(name));
   return url.href;
 }
 export function resolveRoomJoinInput(input:string):string {

@@ -4,6 +4,7 @@ import type { ChatMessage } from '../types/chat.ts';
 import { normalizeRoomName, type CreatedRoom, type CreatedRoomMember, parseCreateRoomResponse } from './createRoomProtocol.ts';
 import { parseServerChatMessage, parseSendAcknowledgement } from './serverMessage.ts';
 import { CHAT_HISTORY_EVENT, ROOM_HISTORY_EVENT } from './chatApiEvents.ts';
+import { preferExcelApi } from './apiCompatibility.ts';
 
 export { normalizeRoomName };
 /** Local-only namespace; transport requests continue using the raw server room name. */
@@ -23,7 +24,7 @@ export function makeRoomRequest(event:'JOIN_ROOM'|'OUT_ROOM', name:string) {
 }
 export function makeRoomHistoryRequest(name:string, page:number) {
   if (!Number.isInteger(page) || page < 1) throw new Error('Trang lịch sử phải là số nguyên dương.');
-  return {action:'onchat', data:{event:CHAT_HISTORY_EVENT, data:{name:normalizeRoomName(name),page}}};
+  return {action:'onchat', data:{event:preferExcelApi()?CHAT_HISTORY_EVENT:ROOM_HISTORY_EVENT, data:{name:normalizeRoomName(name),page}}};
 }
 export function makeRoomMessageRequest(name:string, content:string) {
   if (!content.trim()) throw new Error('Nhập nội dung tin nhắn nhóm.');
@@ -47,7 +48,10 @@ function parseMembers(value:unknown):CreatedRoomMember[]|null {
   for(const item of value){const member=record(item);if(!member||typeof member.name!=='string'||!member.name.trim())return null;
     const id=typeof member.id==='number'?member.id:typeof member.id==='string'&&/^\d+$/.test(member.id)?Number(member.id):NaN;
     if(!Number.isSafeInteger(id))return null;
-    members.push({id,name:member.name.trim()});}
+    const name=member.name.trim();
+    const existing=members.find(m=>m.id===id||m.name.toLowerCase()===name.toLowerCase());
+    if(existing){if(existing.id!==id||existing.name.toLowerCase()!==name.toLowerCase())return null;continue;}
+    members.push({id,name});}
   return members;
 }
 function parseRoom(value:unknown):RoomDetails|null {
@@ -86,23 +90,51 @@ export function normalizeRoomHistoryRows(value:unknown):unknown[]|null {
 }
 // Explicit, bounded compatibility for alternate field names and one nested data
 // object. Never convert a missing field to [] or accept a conflicting room name.
-const historyFields=['chatMess','chatMessages','chatMessage','chat_mess','messages'] as const;
+const historyFields=['chatData','chatMess','chatMessages','chatMessage','chat_mess','messages','chatMes','chat','history','messageList'] as const;
+const rosterFields=['userList','user','users','members'] as const;
+/** A named room can be nested in a room/data envelope; keep sibling fields.
+ * Conflicting room identities or duplicate field sources are rejected. */
+export function roomHistoryPayload(value:unknown,depth=0):Record<string,unknown>|null {
+  const outer=record(value);if(!outer)return null;
+  const room=record(outer.room);const nested=record(outer.data);
+  if(!room && !nested)return outer;
+  const candidates=[outer,...(room?[room]:[]),...(nested?[nested]:[])];
+  const named=candidates.filter(source=>Object.hasOwn(source,'name'));
+  if(!named.length){
+    // Preserve a pure transport wrapper, but do not discard sibling payloads.
+    if(depth<2 && nested && Object.keys(outer).length===1 && record(nested.data))return roomHistoryPayload(nested,depth+1);
+    return outer;
+  }
+  const name=named[0].name;
+  if(typeof name!=='string'||named.some(source=>typeof source.name!=='string'||source.name.trim().toLowerCase()!==name.trim().toLowerCase()))return null;
+  const fields=[...historyFields,...rosterFields];
+  const merged:Record<string,unknown>={name};
+  for(const source of candidates)for(const key of fields)if(Object.hasOwn(source,key)){
+    if(Object.hasOwn(merged,key)){
+      if((rosterFields as readonly string[]).includes(key)){merged[key]=null;continue;}
+      return null;
+    }
+    merged[key]=source[key];
+  }
+  return merged;
+}
 export function readRoomHistoryFields(data:Record<string,unknown>):{rows:unknown;user:unknown;conflict:boolean} {
   const nested=record(data.data);
   if(nested && 'name' in nested && (typeof nested.name!=='string'||typeof data.name!=='string'||nested.name.trim().toLowerCase()!==data.name.trim().toLowerCase()))return {rows:undefined,user:undefined,conflict:true};
   const sources=[data,...(nested?[nested]:[])];
   const present=sources.flatMap(source=>historyFields.filter(key=>Object.hasOwn(source,key)).map(key=>source[key]));
+  const rosters=sources.flatMap(source=>rosterFields.filter(key=>Object.hasOwn(source,key)).map(key=>source[key]));
   // Multiple possible history fields are ambiguous; do not select one by guess.
   if(present.length>1)return {rows:undefined,user:undefined,conflict:true};
-  return {rows:present[0],user:Object.hasOwn(data,'user')?data.user:nested?.user,conflict:false};
+  return {rows:present[0],user:rosters.length===1?rosters[0]:undefined,conflict:false};
 }
 /** Privacy-safe structural diagnosis: field names from a fixed allowlist only,
  * types/counts, never payload values, usernames, tokens or message contents. */
 export function describeRoomHistoryShape(value:unknown):string {
-  const fields=['name','user','chatMess','chatMessages','chatMessage','chat_mess','messages','data','room','members','chat','mes','page'];
+  const fields=['name','user','userList','chatData','chatMess','id','own','createTime','chatMessages','chatMessage','chat_mess','messages','data','room','members','users','chat','chatMes','history','messageList','mes','page'];
   const kind=(v:unknown)=>v===null?'null':Array.isArray(v)?'array':typeof v;
   const describe=(v:unknown)=>{const obj=record(v);return obj?fields.filter(key=>Object.hasOwn(obj,key)).map(key=>`${key}:${kind(obj[key])}`).concat(`other:${Object.keys(obj).filter(key=>!fields.includes(key)).length}`).join(','):kind(v);};
-  const obj=record(value);return `shape(${describe(value)})${obj&&record(obj.data)?` data(${describe(obj.data)})`:''}`;
+  const obj=record(value);return `shape(${describe(value)})${obj&&record(obj.data)?` data(${describe(obj.data)})`:''}${obj&&record(obj.room)?` room(${describe(obj.room)})`:''}`;
 }
 export function roomHistoryRowsShape(value:unknown):RoomHistoryDiagnostic {
   return value===undefined?'room-history-rows-missing':value===null?'room-history-rows-null':typeof value==='string'?'room-history-rows-string':typeof value==='object'?'room-history-rows-object':'room-history-rows-other';
@@ -110,14 +142,13 @@ export function roomHistoryRowsShape(value:unknown):RoomHistoryDiagnostic {
 export function parseRoomHistoryResponse(input:unknown, name:string):
   | {status:'success';room:RoomHistoryDetails;messages:ChatMessage[];membersError?:string}
   | RoomHistoryFailure | null {
-  // Excel hàng 11: CHAT_PEOPLE_GET_MES; GET_ROOM_CHAT_MES là event lỗi/alias tương thích.
+  // Live API uses GET_ROOM_CHAT_MES with chatData/userList; retain the Excel alias.
   const frame=parseFrame(input,ROOM_HISTORY_EVENT) ?? parseFrame(input,CHAT_HISTORY_EVENT);
   if(!frame)return null;
   if(frame.status==='error')return {status:'error',message:typeof frame.mes==='string'?frame.mes:'Không tải được lịch sử nhóm.',diagnostic:'room-history-rejected'};
   if(frame.status!==undefined&&frame.status!=='success')return {status:'error',message:'Máy chủ chưa xác nhận lịch sử nhóm.',diagnostic:'room-history-rejected'};
-  const outer=record(frame.data);
-  const data=outer && !('name' in outer) ? record(outer.data) : outer;
-  if(!data)return {status:'error',message:'Lịch sử nhóm: data không hợp lệ.',diagnostic:'room-history-data'};
+  const data=roomHistoryPayload(frame.data);
+  if(!data)return {status:'error',message:'Lịch sử nhóm: data không hợp lệ hoặc mâu thuẫn.',diagnostic:'room-history-data'};
   if(typeof data.name!=='string'||!data.name.trim()||data.name.trim().toLowerCase()!==name.trim().toLowerCase())return {status:'error',message:'Dữ liệu lịch sử không khớp tên nhóm.',diagnostic:'room-history-name'};
   const fields=readRoomHistoryFields(data);
   if(fields.conflict)return {status:'error',message:'Lịch sử nhóm: dữ liệu lồng hoặc nhiều trường lịch sử mâu thuẫn.',diagnostic:'room-history-data'};
@@ -139,7 +170,7 @@ export function parseRoomHistoryResponse(input:unknown, name:string):
     if(!message||!(typeof row.id==='string'&&row.id.trim()&&!/^(local|live|ack|unverified):/.test(row.id)||typeof row.id==='number'&&Number.isSafeInteger(row.id))||typeof row.createAt!=='string'||!row.createAt.trim())return {status:'error',message:'Lịch sử chứa bản ghi không hợp lệ.',diagnostic:'room-history-row-invalid'};
     messages.push(message);
   }
-  return {status:'success',room,messages,...(user===null?{membersError:'Máy chủ không cung cấp danh sách thành viên hợp lệ (data.user).'}:{})};
+  return {status:'success',room,messages,...(user===null?{membersError:'Máy chủ không cung cấp danh sách thành viên hợp lệ (data.userList / data.user).'}:{})};
 }
 export function parseRoomSendResponse(input:unknown, name:string, content:string):
   | {status:'success';message:ChatMessage} | {status:'error';message:string} | null {
