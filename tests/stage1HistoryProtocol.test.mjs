@@ -7,9 +7,9 @@ import { makeRoomHistoryRequest, parseRoomHistoryResponse } from '../src/service
 const people = [{ id:1,name:'alice',to:'bob',mes:'Xin chào',createAt:'2026-11-22 20:00:00',type:0 }];
 const room = {name:'Team',user:[{id:1,name:'alice'}],chatMess:[{id:2,name:'alice',to:'Team',mes:'Chào nhóm',createAt:'2026-11-22 20:00:00',type:1}]};
 
-test('Giai đoạn 1: yêu cầu lịch sử nhóm dùng GET_ROOM_CHAT_MES theo Excel', () => {
+test('Giai đoạn 1: yêu cầu lịch sử nhóm dùng CHAT_PEOPLE_GET_MES theo Excel', () => {
   assert.equal(HISTORY_EVENT,'CHAT_PEOPLE_GET_MES'); // alias cũ vẫn đọc được
-  assert.equal(makeRoomHistoryRequest('Team',1).data.event,'GET_ROOM_CHAT_MES');
+  assert.equal(makeRoomHistoryRequest('Team',1).data.event,'CHAT_PEOPLE_GET_MES');
 });
 test('Giai đoạn 1: phản hồi lịch sử cá nhân không bị nhận làm lịch sử nhóm', () => {
   const frame={event:HISTORY_EVENT,status:'success',data:people};

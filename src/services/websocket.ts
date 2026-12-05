@@ -1,4 +1,4 @@
-import type { RoomHistoryDiagnostic } from './roomChatProtocol.ts';
+import { describeRoomHistoryShape, type RoomHistoryDiagnostic } from './roomChatProtocol.ts';
 /** Shared transport: REGISTER before login; every other app API uses the authenticated socket. */
 export interface WebSocketMessage<T = unknown> {
     event: string;
@@ -116,6 +116,10 @@ export class WebSocketService {
     /** Fixed diagnostic codes only. Never log usernames, message contents, credentials or URLs. */
     diagnostic(event: 'SEND_CHAT' | 'CHECK_USER_ONLINE' | 'CHECK_USER_EXIST' | 'GET_ROOM_CHAT_MES', detail: 'ack-timeout' | 'ack-incomplete' | 'ack-replay' | 'ack-matched' | 'presence-true' | 'presence-false' | 'probe-invalid' | 'probe-other-user' | 'probe-timeout' | RoomHistoryDiagnostic): void {
         this.log({ at: new Date().toLocaleTimeString('vi-VN'), direction:'TRẠNG THÁI', event, detail });
+    }
+    roomHistoryShape(message: WebSocketMessage):void {
+        if (!['GET_ROOM_CHAT_MES','CHAT_PEOPLE_GET_MES'].includes(message.event))return;
+        this.log({at:new Date().toLocaleTimeString('vi-VN'),direction:'TRẠNG THÁI',event:message.event,detail:describeRoomHistoryShape(message.data)});
     }
     onLog(callback: LogCallback): () => void { this.logs.add(callback); return () => { this.logs.delete(callback); }; }
     onStatus(callback: StatusCallback): () => void { this.statuses.add(callback); return () => { this.statuses.delete(callback); }; }

@@ -6,7 +6,7 @@ const msg={id:101,name:'long',to:'ABC',mes:'Hello room',createAt:'2026-11-02 10:
 const room={name:'ABC',user:[member],chatMess:[msg]};
 test('JOIN_ROOM request matches Excel exactly',()=>assert.deepEqual(makeRoomRequest('JOIN_ROOM',' ABC '),{action:'onchat',data:{event:'JOIN_ROOM',data:{name:'ABC'}}}));
 test('OUT_ROOM request matches Excel exactly',()=>assert.deepEqual(makeRoomRequest('OUT_ROOM','ABC'),{action:'onchat',data:{event:'OUT_ROOM',data:{name:'ABC'}}}));
-test('GET_ROOM_CHAT_MES page 1 matches Excel exactly',()=>assert.deepEqual(makeRoomHistoryRequest('ABC',1),{action:'onchat',data:{event:'GET_ROOM_CHAT_MES',data:{name:'ABC',page:1}}}));
+test('CHAT_PEOPLE_GET_MES page 1 matches Excel exactly',()=>assert.deepEqual(makeRoomHistoryRequest('ABC',1),{action:'onchat',data:{event:'CHAT_PEOPLE_GET_MES',data:{name:'ABC',page:1}}}));
 test('SEND_CHAT room request matches Excel',()=>assert.deepEqual(makeRoomMessageRequest('ABC',' Hello mọi người '),{action:'onchat',data:{event:'SEND_CHAT',data:{type:'room',to:'ABC',mes:'Hello mọi người'}}}));
 test('Client refuses blank group message and invalid page',()=>{assert.throws(()=>makeRoomMessageRequest('ABC','  '));assert.throws(()=>makeRoomHistoryRequest('ABC',0));});
 test('JOIN_ROOM parses success and missing room error',()=>{assert.deepEqual(parseJoinRoomResponse({event:'JOIN_ROOM',status:'success',data:room}),{status:'success',room});assert.deepEqual(parseJoinRoomResponse({event:'JOIN_ROOM',status:'error',mes:'Room not found'}),{status:'error',message:'Room not found'});});

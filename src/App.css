@@ -1857,3 +1857,15 @@ body { letter-spacing: 0; }
 .lyra-voice-controls meter {width:100px;height:12px;}
 .lyra-voice-controls audio {max-width:100%;height:38px;}
 .lyra-voice-warning {color:#a35b13;flex-basis:100%;}
+/* Group invitations: keep the detail dialog scrollable on small viewports. */
+.lyra-workspace .lyra-detail-card {max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain;}
+.lyra-group-invitation h3 {margin:6px 0 0;text-align:left;}
+.lyra-group-invitation label {display:grid;gap:4px;text-align:left;font-size:12px;}
+.lyra-group-invitation input:not([type=checkbox]) {width:100%;min-width:0;border:1px solid #c2dbd0;border-radius:7px;padding:8px;background:transparent;color:inherit;}
+.lyra-group-invitation button:disabled {opacity:.55;cursor:not-allowed;}
+.lyra-invite-friends {max-height:160px;overflow:auto;display:grid;gap:4px;}
+.lyra-group-invitation .lyra-invite-friend {display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:5px 2px;}
+.lyra-invite-friend small {flex-basis:100%;padding-left:24px;overflow-wrap:anywhere;}
+.lyra-room-invite-message {display:grid;gap:7px;max-width:300px;overflow-wrap:anywhere;}
+.lyra-room-invite-message a {padding:6px 12px;border:1px solid currentColor;border-radius:8px;color:inherit;text-align:center;text-decoration:none;font-weight:600;}
+.lyra-room-invite-message small {font-size:10px;opacity:.85;}

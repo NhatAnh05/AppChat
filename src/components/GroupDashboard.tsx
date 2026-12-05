@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
+import { makeRoomInviteCode, makeRoomInviteLink } from "../services/groupInvitation.ts";
 import type { ContactEntry } from '../types/contact.ts';
 import {
   filterAndSortGroups,
-  makeGroupShareText,
   readableGroupError,
 } from '../services/groupManagement.ts';
 
@@ -42,13 +42,13 @@ export function GroupDashboard({
     [groups, keyword, ascending],
   );
 
-  const copyRoom = async (roomName: string) => {
+  const copyRoom = async (roomName: string, kind: "code" | "link") => {
     try {
       if (!navigator.clipboard?.writeText) {
         throw new Error('Trình duyệt chưa hỗ trợ sao chép tự động.');
       }
-      await navigator.clipboard.writeText(makeGroupShareText(roomName));
-      setFeedback({ type: 'success', text: `Đã sao chép hướng dẫn tham gia nhóm "${roomName}".` });
+      await navigator.clipboard.writeText(kind === "code" ? makeRoomInviteCode(roomName) : makeRoomInviteLink(roomName, window.location.origin));
+      setFeedback({ type: 'success', text: `Đã sao chép mã/liên kết mời nhóm "${roomName}".` });
     } catch (error) {
       setFeedback({ type: 'error', text: readableGroupError(error) });
     }
@@ -76,7 +76,7 @@ export function GroupDashboard({
         <div>
           <span className="lyra-groups-kicker"><i className="bi bi-people-fill" /> KHÔNG GIAN NHÓM</span>
           <h1>Quản lý nhóm trò chuyện</h1>
-          <p>Tạo nhóm mới, tham gia bằng tên phòng và quản lý các nhóm bạn đang tham gia.</p>
+          <p>Tạo nhóm mới, tham gia bằng mã, link hoặc tên phòng và quản lý các nhóm bạn đang tham gia.</p>
         </div>
         <span className="lyra-group-count">{groups.length} nhóm</span>
       </header>
@@ -91,7 +91,7 @@ export function GroupDashboard({
         <button type="button" className="lyra-group-feature-card join" onClick={onJoin}>
           <span className="lyra-group-feature-icon"><i className="bi bi-box-arrow-in-right" /></span>
           <strong>Tham gia nhóm</strong>
-          <span>Nhập đúng tên phòng được thành viên chia sẻ để gửi JOIN_ROOM.</span>
+          <span>Dán mã, link hoặc tên phòng được thành viên chia sẻ.</span>
           <span className="lyra-group-feature-cta">Tham gia <i className="bi bi-arrow-right" /></span>
         </button>
       </div>
@@ -148,9 +148,10 @@ export function GroupDashboard({
                 <button type="button" className="primary" onClick={() => onOpen(group)}>
                   <i className="bi bi-chat-left-text" /> Mở chat
                 </button>
-                <button type="button" onClick={() => void copyRoom(group.name)} title="Sao chép cách tham gia">
-                  <i className="bi bi-share" /> Chia sẻ
+                <button type="button" onClick={() => void copyRoom(group.name,"code")} title="Sao chép mã mời">
+                  <i className="bi bi-clipboard" /> Mã mời
                 </button>
+                <button type="button" onClick={() => void copyRoom(group.name,"link")}><i className="bi bi-link-45deg" /> Link mời</button>
                 <button type="button" className="danger" onClick={() => { setConfirmRoom(group.name); setFeedback(null); }}>
                   <i className="bi bi-box-arrow-right" /> Rời nhóm
                 </button>

@@ -1,12 +1,14 @@
 import { currentSessionSignal, isCurrentSession } from '../services/sessionScope.ts';
-import { useEffect, useState } from 'react'
-import { useDispatch, useSelector } from 'react-redux'
-import { fetchPeopleChatHistory, fetchRoomChatHistory } from '../features/messages/messagesSlice'
+import { useEffect, useRef, useState } from 'react'
+import { useDispatch, useSelector, useStore } from 'react-redux'
+import { addMessage, replaceMessage, setMessageStatus, fetchPeopleChatHistory, fetchRoomChatHistory } from '../features/messages/messagesSlice'
 import type { AppDispatch, RootState } from '../store/store'
 import MessageList from './MessageList'
 import MessageInput from './MessageInput'
 import type { Chat } from '../types/chat'
 import type { ReplyReference } from '../services/messageInteractions'
+import { eligibleInviteFriends, makeRoomInviteCode, makeRoomInviteLink, makeRoomInviteMessage } from '../services/groupInvitation.ts';
+import { peopleChatService, UnconfirmedSendError } from '../services/peopleChatService.ts';
 import { leaveRoom } from '../services/roomChatService.ts'
 import { readableGroupError } from '../services/groupManagement.ts'
 import { isHistoryUnsupported } from '../services/chatHistoryTransport.ts'
@@ -30,6 +32,13 @@ type ChatWindowProps = {
 
 export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLeft, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings}: ChatWindowProps) {
     const dispatch = useDispatch<AppDispatch>()
+    const store = useStore<RootState>()
+    const friends = useSelector((state:RootState)=>state.contacts.friends);
+    const [inviteQuery,setInviteQuery]=useState('');
+    const [inviteSelected,setInviteSelected]=useState<string[]>([]);
+    const [inviteResults,setInviteResults]=useState<Record<string,string>>({});
+    const [inviteBusy,setInviteBusy]=useState(false);
+    const inviteLock=useRef(false);
     const [session] = useState(currentSessionSignal)
     const [detailOpen, setDetailOpen] = useState(false)
     const [toolsOpen, setToolsOpen] = useState(false)
@@ -48,8 +57,8 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
     const history=useSelector((state:RootState)=>chatId?state.messages.historyByChat[chatId]:undefined);
     const members=history?.roomMembers??[];
     const membersLoading=Boolean(history?.loading);
-    const membersError=history?.roomMembersError||history?.error;
     const membersKnown=history?.roomMembers!==undefined;
+    const membersError=history?.roomMembersError ?? (!membersKnown ? history?.error : undefined);
 
     useEffect(() => {
         if (!chatId || chatName === undefined || !isCurrentSession(session)) return
@@ -61,7 +70,7 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
     useEffect(() => {
         if (!chatId || chatName === undefined || !isCurrentSession(session)) return;
         const refresh = () => {
-            if (!isCurrentSession(session) || isHistoryUnsupported(chatKind === 'group' ? 'room' : 'people') ||
+            if (!isCurrentSession(session) || isHistoryUnsupported(chatKind === 'group' ? 'room' : 'people',chatName) ||
                 document.visibilityState !== 'visible' || !navigator.onLine || !document.hasFocus()) return;
             void dispatch(chatKind === 'group'
                 ? fetchRoomChatHistory({username: chatName, chatId: chatId, page: 1, force: true})
@@ -80,17 +89,49 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
         setLeaveConfirm(false);
         if (chat?.kind === 'group' && !history?.loading) {
             const result=await dispatch(fetchRoomChatHistory({username:chat.name,chatId:chat.id,page:1,force:true}));
-            if(isCurrentSession(session)&&fetchRoomChatHistory.rejected.match(result)&&!result.meta.condition) setRoomError(readableGroupError(result.payload??result.error.message));
+            if(isCurrentSession(session)&&fetchRoomChatHistory.rejected.match(result)&&!result.meta.condition) setRoomError(readableGroupError(result.payload?.message??result.error.message));
         }
     };
-    const copyGroupName = async () => {
+    const copyInvite = async (kind:'code'|'link') => {
         if (!chat || chat.kind !== 'group') return;
+        const value=kind==='code'?makeRoomInviteCode(chat.name):makeRoomInviteLink(chat.name,window.location.origin);
         try {
-            await navigator.clipboard.writeText(chat.name);
-            setGroupFeedback('Đã sao chép tên nhóm. Người khác có thể nhập tên này ở mục Tham gia nhóm.');
-        } catch {
-            setGroupFeedback('Không sao chép được. Bạn có thể chọn và sao chép tên phòng ở phía trên.');
-        }
+            await navigator.clipboard.writeText(value);
+            setGroupFeedback(kind==='code'?'Đã sao chép mã mời.':'Đã sao chép liên kết mời.');
+        } catch { setGroupFeedback('Không sao chép được. Hãy chọn và sao chép nội dung trong ô bên dưới.'); }
+    };
+    const inviteFriends=eligibleInviteFriends(friends,currentUserId,members);
+    const sendInvitations=async()=>{
+        if(!chat || chat.kind!=='group'||inviteLock.current||!isCurrentSession(session))return;
+        const roomName=chat.name;
+        const recipients=inviteFriends.filter(friend=>inviteSelected.includes(friend.id)&&!Object.hasOwn(inviteResults,friend.id));
+        if(!recipients.length)return;
+        inviteLock.current=true;setInviteBusy(true);
+        try {
+            for(const friend of recipients){
+                if(!isCurrentSession(session)||!store.getState().contacts.groups.some(g=>g.id.trim().toLowerCase()===roomName.trim().toLowerCase()))break;
+                if(!store.getState().contacts.friends.some(f=>f.id===friend.id))continue;
+                const content=makeRoomInviteMessage(roomName),sentAt=new Date().toISOString(),id=`local:${crypto.randomUUID()}`;
+                const known=store.getState().messages.messages.filter(m=>m.chatId===friend.id).map(m=>m.id);
+                dispatch(addMessage({id,chatId:friend.id,senderId:currentUserId,senderName:currentUserId,recipientId:friend.id,content,createdAt:sentAt,orderAt:sentAt,type:0,sendStatus:'pending',knownServerIds:known.filter(v=>! /^(local|live|ack|unverified):/.test(v))}));
+                let result='';
+                try {
+                    const message=await peopleChatService.sendMessage(currentUserId,friend.id,content,known);
+                    if(!isCurrentSession(session))break;
+                    if(!message)throw new UnconfirmedSendError('Máy chủ chưa xác nhận lời mời.');
+                    dispatch(replaceMessage({id,message:{...message,chatId:friend.id,orderAt:sentAt,sendStatus:'confirmed'}}));
+                    result='Máy chủ đã xác nhận tin mời';
+                } catch(error){
+                    if(!isCurrentSession(session))break;
+                    const uncertain=error instanceof UnconfirmedSendError;
+                    dispatch(setMessageStatus({chatId:friend.id,id,status:uncertain?'unconfirmed':'failed'}));
+                    result=uncertain?'Chưa có ACK — kiểm tra hội thoại':'Gửi thất bại — kiểm tra hội thoại';
+                    if(uncertain)void dispatch(fetchPeopleChatHistory({username:friend.id,chatId:friend.id,page:1,force:true}));
+                }
+                setInviteResults(previous=>({...previous,[friend.id]:result}));
+            }
+            if(isCurrentSession(session)){setInviteSelected([]);onMessageSent?.();}
+        } finally{inviteLock.current=false;setInviteBusy(false);}
     };
     const filteredMembers = members.filter(member => normalizeSearch(member.name).includes(normalizeSearch(memberQuery)));
     const handleLeave = async () => {
@@ -170,8 +211,20 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
                         {!membersLoading && !membersError && !membersKnown && <p className="lyra-small-note">Chưa có dữ liệu thành viên.</p>}
                         {!membersLoading && !membersError && membersKnown && members.length === 0 && <p className="lyra-small-note">Máy chủ trả danh sách thành viên rỗng.</p>}
                         <div className="lyra-group-invitation">
-                            <button type="button" onClick={() => {void copyGroupName();}}><i className="bi bi-clipboard" /> Sao chép tên nhóm để mời</button>
-                            <small>Mời bằng tên phòng có sẵn của API, không tạo link hoặc API thêm người giả.</small>
+                            <h3>Mời vào nhóm</h3>
+                            <label>Mã mời<input readOnly value={makeRoomInviteCode(chat.name)} onFocus={e=>e.target.select()} aria-label="Mã mời nhóm" /></label>
+                            <button type="button" onClick={()=>void copyInvite('code')}><i className="bi bi-clipboard" /> Sao chép mã mời</button>
+                            <label>Liên kết mời<input readOnly value={makeRoomInviteLink(chat.name,window.location.origin)} onFocus={e=>e.target.select()} aria-label="Liên kết mời nhóm" /></label>
+                            <button type="button" onClick={()=>void copyInvite('link')}><i className="bi bi-link-45deg" /> Sao chép liên kết</button>
+                            <small>Mã/link chỉ chứa tên phòng, không phải mã cấp quyền. Link localhost chỉ dùng trên cùng máy; bạn bè ở máy khác có thể dán mã vào mục Tham gia nhóm.</small>
+                            <h3>Mời bạn bè</h3>
+                            <input type="search" value={inviteQuery} onChange={e=>setInviteQuery(e.target.value)} placeholder="Tìm bạn bè..." aria-label="Tìm bạn bè để mời" />
+                            <div className="lyra-invite-friends">
+                                {inviteFriends.filter(f=>normalizeSearch(f.name).includes(normalizeSearch(inviteQuery))).map(f=><label key={f.id} className="lyra-invite-friend"><input type="checkbox" checked={inviteSelected.includes(f.id)} disabled={inviteBusy||Object.hasOwn(inviteResults,f.id)} onChange={e=>setInviteSelected(old=>e.target.checked?[...old,f.id]:old.filter(id=>id!==f.id))}/><span>{f.name}</span>{Object.hasOwn(inviteResults,f.id)&&<small role="status">{inviteResults[f.id]}</small>}</label>)}
+                                {!inviteFriends.some(f=>normalizeSearch(f.name).includes(normalizeSearch(inviteQuery)))&&<small>Không có bạn bè phù hợp.</small>}
+                            </div>
+                            <button type="button" disabled={inviteBusy||!inviteFriends.some(f=>inviteSelected.includes(f.id)&&!Object.hasOwn(inviteResults,f.id))} onClick={()=>void sendInvitations()}><i className="bi bi-send" /> {inviteBusy?'Đang gửi lời mời...':`Gửi lời mời (${inviteSelected.length})`}</button>
+                            <small>Gửi tin nhắn riêng; bạn bè cần tự xác nhận tham gia. Không tự gửi lại lời mời chưa có ACK.</small>
                         </div>
                         {groupFeedback && <p className="lyra-small-note" role="status">{groupFeedback}</p>}
                         <label className="lyra-group-member-search"><i className="bi bi-search" aria-hidden="true" />
@@ -190,7 +243,7 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
                         {!membersLoading && !roomError && members.length > 0 && filteredMembers.length === 0 && <p className="lyra-small-note">Không tìm thấy thành viên.</p>}
                         {roomError && roomError!==history?.error && <p role="alert" className="login-error">{roomError}</p>}
                         {!leaveConfirm ? (
-                            <button type="button" className="lyra-group-leave-trigger" onClick={() => { setRoomError(''); setLeaveConfirm(true); }}>
+                            <button type="button" className="lyra-group-leave-trigger" disabled={inviteBusy} onClick={() => { setRoomError(''); setLeaveConfirm(true); }}>
                                 <i className="bi bi-box-arrow-right" /> Rời nhóm
                             </button>
                         ) : (

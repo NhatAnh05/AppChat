@@ -2,7 +2,7 @@ import { currentSessionSignal, isCurrentSession, assertCurrentSession } from './
 import { parseChatTime, formatChatTime } from "./utils/chatTime";
 import {useCallback, useEffect, useMemo, useState, useRef, type FormEvent} from "react";
 import {useDispatch, useSelector, useStore} from "react-redux";
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useNavigate, useLocation } from "react-router-dom";
 import { ChatList } from "./components/ChatList";
 import { GroupDashboard } from "./components/GroupDashboard";
 import { ContactDirectory } from "./components/ContactDirectory";
@@ -15,12 +15,13 @@ import {clearCredentials, setCredentials,} from "./features/auth/authSlice";
 import { AuthInitializer } from "./features/auth/AuthInitializer";
 import { contactService } from "./services/contactService";
 import { createRoom } from "./services/createRoomService.ts";
+import { resolveRoomJoinInput } from "./services/groupInvitation.ts";
 import { joinRoom, leaveRoom } from "./services/roomChatService.ts";
-import { mapRoomMessage, roomChatId } from "./services/roomChatProtocol.ts";
+import { mapRoomMessage, roomChatId, parseRoomHistoryResponse } from "./services/roomChatProtocol.ts";
 import { makeGroupContact, readableGroupError, sameGroupName } from "./services/groupManagement.ts";
 import type { UserListItem } from "./services/contactService";
 import {setContactsError, setContactsLoading, setFriends, setGroups, addGroup, removeGroup} from "./features/contacts/contactsSlice";
-import { addMessage, fetchPeopleChatHistory, fetchRoomChatHistory, importLocalMessages, clearConversationMessages } from "./features/messages/messagesSlice";
+import { seedRoomSnapshot, addMessage, fetchPeopleChatHistory, fetchRoomChatHistory, importLocalMessages, clearConversationMessages } from "./features/messages/messagesSlice";
 import { websocketService, type ApiLogEntry, type WebSocketState } from "./services/websocket";
 import type { AppDispatch, RootState } from "./store/store";
 import type { Chat } from "./types/chat";
@@ -78,11 +79,22 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const store = useStore<RootState>();
 
     const [query, setQuery] = useState("");
-    const [composeOpen, setComposeOpen] = useState(false);
-    const [composeMode, setComposeMode] = useState<"people" | "group" | "join">("people");
-    const [composeValue, setComposeValue] = useState("");
+    const location = useLocation();
+    const initialInvite = new URLSearchParams(location.search).get("invite");
+    const [composeOpen, setComposeOpen] = useState(Boolean(initialInvite));
+    const [composeMode, setComposeMode] = useState<"people" | "group" | "join">(initialInvite ? "join" : "people");
+    const [composeValue, setComposeValue] = useState(initialInvite?.slice(0,450) ?? "");
     const [composeBusy, setComposeBusy] = useState(false);
+    useEffect(() => {
+        if (!initialInvite) return;
+        // Invite URL only prefills the form, never automatically joins.
+        navigate("/chat", {replace:true});
+    }, [initialInvite,navigate]);
     const [composeError, setComposeError] = useState("");
+    let joinPreview='';
+    if(composeMode==='join'&&composeValue.trim()) {
+        try{joinPreview=resolveRoomJoinInput(composeValue);}catch{/* validation on submit */}
+    }
     const [groupNotice, setGroupNotice] = useState("");
     const [logoutBusy, setLogoutBusy] = useState(false);
     const [apiLogOpen, setApiLogOpen] = useState(false);
@@ -358,7 +370,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             lastActivitySnapshot.current=before?new Map(before):snapshot;
             for(const target of plan) {
                 if(!active())return;
-                if(isHistoryUnsupported(target.kind))continue;
+                if(isHistoryUnsupported(target.kind,target.username))continue;
                 const args={username:target.username,chatId:target.chatId,page:1,force:true};
                 const cached=store.getState().messages.messages.filter(m=>m.chatId===target.chatId&&!/^(live|ack|local):/.test(m.id));
                 const known=new Set(cached.map(m=>m.id));
@@ -487,11 +499,14 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         try {
             if (composeMode === "group" || composeMode === "join") {
                 // The group is added only after CREATE_ROOM / JOIN_ROOM success from Backend.
-                const created = composeMode === "group" ? await createRoom(value) : await joinRoom(value);
+                const created = composeMode === "group" ? await createRoom(value) : await joinRoom(resolveRoomJoinInput(value));
                 assertCurrentSession(session);
                 const contact = makeGroupContact(created);
                 groupRevision.current++;
                 dispatch(addGroup(contact));
+                const snapshot=parseRoomHistoryResponse({event:'CHAT_PEOPLE_GET_MES',status:'success',data:created},created.name);
+                // CREATE/JOIN confirmed the roster independently; only use validated rows.
+                dispatch(seedRoomSnapshot({chatId:roomChatId(created.name),members:created.user,messages:snapshot?.status==='success'?snapshot.messages:[]}));
                 for(const entry of roomBuffer.drain(store.getState().contacts.groups.map(group=>group.id))) {
                     const group=store.getState().contacts.groups.find(g=>sameGroupName(g.id,entry.message.to));
                     if(group)publishRoomMessage(entry.message,group,entry.receivedAt);
@@ -709,8 +724,9 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                         <button type="button" className={composeMode === "group" ? "is-active" : ""} aria-pressed={composeMode === "group"} disabled={composeBusy} onClick={() => { setComposeMode("group"); setComposeValue(""); setComposeError(""); }}>Tạo nhóm</button>
                         <button type="button" className={composeMode === "join" ? "is-active" : ""} aria-pressed={composeMode === "join"} disabled={composeBusy} onClick={() => { setComposeMode("join"); setComposeValue(""); setComposeError(""); }}>Tham gia nhóm</button>
                     </div>
-                    <p>{composeMode === "group" ? "Tạo nhóm và chờ CREATE_ROOM thành công. Người tạo là chủ phòng." : composeMode === "join" ? "Nhập tên nhóm đã có, chỉ tham gia khi Backend xác nhận JOIN_ROOM." : "Nhập username đã tồn tại trên máy chủ để bắt đầu trò chuyện cá nhân."}</p>
-                    <input autoFocus aria-label={composeMode !== "people" ? "Tên nhóm" : "Username"} value={composeValue} onChange={event => setComposeValue(event.target.value)} placeholder={composeMode !== "people" ? "Ví dụ: Nhóm học tập" : "Username"} maxLength={composeMode !== "people" ? 80 : undefined} required disabled={composeBusy}/>
+                    <p>{composeMode === "group" ? "Tạo nhóm và chờ CREATE_ROOM thành công. Người tạo là chủ phòng." : composeMode === "join" ? "Nhập mã mời, liên kết mời hoặc tên nhóm. Chỉ tham gia khi máy chủ xác nhận JOIN_ROOM." : "Nhập username đã tồn tại trên máy chủ để bắt đầu trò chuyện cá nhân."}</p>
+                    <input autoFocus aria-label={composeMode === "join" ? "Mã mời, liên kết hoặc tên nhóm" : composeMode === "group" ? "Tên nhóm" : "Username"} value={composeValue} onChange={event => setComposeValue(event.target.value)} placeholder={composeMode === "join" ? "Dán mã hoặc link mời" : composeMode === "group" ? "Ví dụ: Nhóm học tập" : "Username"} maxLength={composeMode === "join" ? 2048 : composeMode === "group" ? 80 : undefined} required disabled={composeBusy}/>
+                    {composeMode==="join"&&joinPreview&&<p>Nhóm sẽ tham gia: <strong>{joinPreview}</strong></p>}
                     {composeError && <p role="alert" className="login-error">{composeError}</p>}
                     <div className="lyra-modal-actions"><button type="button" disabled={composeBusy} onClick={() => setComposeOpen(false)}>Hủy</button><button type="submit" disabled={composeBusy || !composeValue.trim()}>{composeBusy ? "Đang chờ máy chủ..." : composeMode === "group" ? "Tạo nhóm" : composeMode === "join" ? "Tham gia" : "Bắt đầu trò chuyện"}</button></div>
                 </form>
@@ -721,13 +737,15 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
 }
 
 function ProtectedChatRoute() {
+    const location = useLocation();
     const { isAuthenticated, userId } = useSelector((state: RootState) => state.auth);
 
     return isAuthenticated && userId ? (
-        <ChatWorkspace key={userId} currentUserId={userId} />) : (<Navigate to="/login" replace />);
+        <ChatWorkspace key={userId} currentUserId={userId} />) : (<Navigate to={`/login${location.search}`} replace />);
 }
 
 function AppRoutes() {
+    const location = useLocation();
     const dispatch = useDispatch<AppDispatch>();
     const navigate = useNavigate();
 
@@ -735,16 +753,16 @@ function AppRoutes() {
 
     const handleLogin = (userId: string) => {
         dispatch(setCredentials({ userId }));
-        navigate("/chat", { replace: true });
+        navigate(`/chat${location.search}`, { replace: true });
     };
 
     return (
         <Routes>
             <Route path="/" element={<Navigate to={isAuthenticated ? "/chat" : "/login"} replace/>} />
 
-            <Route path="/login" element={isAuthenticated ? (<Navigate to="/chat" replace />) : (<Login onLogin={handleLogin} onRegister={() => navigate("/register")}/>)}/>
+            <Route path="/login" element={isAuthenticated ? (<Navigate to={`/chat${location.search}`} replace />) : (<Login onLogin={handleLogin} onRegister={() => navigate(`/register${location.search}`)}/>)}/>
 
-            <Route path="/register" element={isAuthenticated ? (<Navigate to="/chat" replace />) : (<Register onBackToLogin={() => navigate("/login")}/>)}/>
+            <Route path="/register" element={isAuthenticated ? (<Navigate to={`/chat${location.search}`} replace />) : (<Register onBackToLogin={() => navigate(`/login${location.search}`)}/>)}/>
 
             <Route path="/chat" element={<ProtectedChatRoute />}/>
 

@@ -1,7 +1,7 @@
 import { sessionQueue, assertCurrentSession, currentSessionSignal } from './sessionScope.ts';
 /**
  * Excel rows 11/12 specify CHAT_PEOPLE_GET_MES for both histories.
- * Retry the room alias once after timeout on a fresh authenticated socket.
+ * Try the room alias once after timeout or invalid history shape on a fresh authenticated socket.
  * Responses have no request ID, so both history types share one queue.
  */
 import { getAuthenticatedUsername } from './loginService.ts';
@@ -11,6 +11,7 @@ import { sameChatUser } from './serverMessage.ts';
 import { websocketService, type WebSocketMessage } from './websocket.ts';
 import { CHAT_HISTORY_EVENT, ROOM_HISTORY_EVENT } from './chatApiEvents.ts';
 import { withApiProbeGate } from './apiProbeGate.ts';
+import { parseRoomHistoryResponse } from './roomChatProtocol.ts';
 
 export const HISTORY_EVENT = CHAT_HISTORY_EVENT;
 const ROOM_EVENT = ROOM_HISTORY_EVENT;
@@ -21,7 +22,8 @@ const ALTERNATES: Record<HistoryKind, string> = {
   room: ROOM_HISTORY_EVENT,
 };
 let currentSession: AbortSignal | null = null;
-const cooldown = new Map<HistoryKind, number>();
+const cooldown = new Map<string, number>();
+const cooldownKey=(kind:HistoryKind,name?:string)=>kind==='room'&&name?`room:${name.trim().toLowerCase()}`:kind;
 class HistoryTimeoutError extends Error {}
 const unsupported = new Set<HistoryKind>();
 const preferredEvent = new Map<HistoryKind, string>();
@@ -37,9 +39,9 @@ function currentCapabilities() {
 }
 
 /** Cấm tự động polling khi cả sự kiện mới và cũ đều bị server từ chối. */
-export function isHistoryUnsupported(kind: HistoryKind): boolean {
+export function isHistoryUnsupported(kind: HistoryKind, name?:string): boolean {
   currentCapabilities();
-  return unsupported.has(kind) || (cooldown.get(kind) ?? 0) > Date.now();
+  return unsupported.has(kind) || (cooldown.get(cooldownKey(kind,name)) ?? 0) > Date.now();
 }
 export function resetHistoryCompatibility(): void {
   currentSession = null;
@@ -48,7 +50,7 @@ export function resetHistoryCompatibility(): void {
   preferredEvent.clear();
 }
 
-export function historyEventCandidates(kind: HistoryKind, excel = preferExcelApi()): string[] {
+export function historyEventCandidates(kind: HistoryKind, excel = preferExcelApi(kind === 'room')): string[] {
   const first = preferredEvent.get(kind) ?? (excel ? HISTORY_EVENT : ALTERNATES[kind]);
   return [...new Set([first, HISTORY_EVENT, ALTERNATES[kind]])];
 }
@@ -101,7 +103,7 @@ export function historyResponseMatches(message: WebSocketMessage, kind: HistoryK
   return typeof room.name === 'string' && sameChatUser(room.name,name);
 }
 
-export function requestChatHistory(name: string, page: number, kind: HistoryKind, timeoutMs = 10_000, signal?: AbortSignal, fallbackOnTimeout = false): Promise<WebSocketMessage> {
+export function requestChatHistory(name: string, page: number, kind: HistoryKind, timeoutMs = 10_000, signal?: AbortSignal, fallbackOnTimeout = false, fallbackOnMalformed = true): Promise<WebSocketMessage> {
   if (!name.trim() || !Number.isInteger(page) || page < 1) return Promise.reject(new Error('Yêu cầu lịch sử không hợp lệ.'));
   if (signal?.aborted) return Promise.reject(new Error('Đã hủy tải lịch sử.'));
   return queue(session => withApiProbeGate(async () => {
@@ -114,6 +116,7 @@ export function requestChatHistory(name: string, page: number, kind: HistoryKind
     currentCapabilities();
     if (unsupported.has(kind)) throw new Error('Máy chủ không hỗ trợ API lấy lịch sử cho loại cuộc trò chuyện này. Hãy kiểm tra phiên bản API.');
     const candidates = historyEventCandidates(kind);
+    let malformed: WebSocketMessage | undefined;
     for (const [index,event] of candidates.entries()) {
       try {
         const frame = await new Promise<WebSocketMessage>((resolve, reject) => {
@@ -159,14 +162,45 @@ export function requestChatHistory(name: string, page: number, kind: HistoryKind
           catch (error) { finish(error instanceof Error ? error : new Error('Không gửi được yêu cầu lịch sử.')); }
         });
         assertCurrentSession(session);
-        preferredEvent.set(kind, event);
-        cooldown.delete(kind);
+        if (signal?.aborted) throw new Error('Đã hủy tải lịch sử.');
+        if (kind === 'room') {
+          websocketService.roomHistoryShape(frame);
+          let result = parseRoomHistoryResponse(frame,name);
+          // Only combine a verified roster from a same-room successful read with
+          // a second same-room successful read; never carry it over a denial.
+          if(malformed && frame.status==='success' && (result?.status==='success'&&result.room.user===undefined || result?.status==='error'&&result.diagnostic==='room-history-rows'&&result.members===undefined)) {
+            const previous=parseRoomHistoryResponse(malformed,name);
+            if(previous?.status==='error'&&previous.members!==undefined && frame.data && typeof frame.data==='object'&&!Array.isArray(frame.data)) {
+              frame.data={...frame.data,user:previous.members};
+              result=parseRoomHistoryResponse(frame,name);
+            }
+          }
+          if (result?.status === 'error' && result.diagnostic === 'room-history-rows' && frame.status === 'success') {
+            // A named room with an invalid page is not evidence that this event works.
+            websocketService.diagnostic('GET_ROOM_CHAT_MES',result.rowsShape ?? result.diagnostic);
+            malformed = frame;
+            if (fallbackOnMalformed && index+1<candidates.length) {
+              websocketService.diagnostic('GET_ROOM_CHAT_MES','room-history-fallback');
+              quarantineResponse(websocketService.getSocket(),'probe');
+              await ensureCorrelatedConnection(session,'probe');
+              if (signal?.aborted) throw new Error('Đã hủy tải lịch sử.');
+              if (!sameChatUser(getAuthenticatedUsername()??'',currentUser)) throw new Error('Phiên xác thực đã thay đổi.');
+              continue;
+            }
+            cooldown.set(cooldownKey(kind,name),Date.now()+120_000);
+            return frame;
+          }
+          // Do not cache explicit denial, wrong rows, or other invalid results as a working API.
+          if (result?.status !== 'success') return frame;
+        }
+        if (frame.status !== 'error') preferredEvent.set(kind, event);
+        cooldown.delete(cooldownKey(kind,name));
         return frame;
       } catch (error) {
         // Retry a READ only, once, using the other documented/compatible event.
         // Never let an uncorrelated late reply from the old socket satisfy it.
         if (error instanceof HistoryTimeoutError) {
-          cooldown.set(kind,Date.now()+120_000);
+          cooldown.set(cooldownKey(kind,name),Date.now()+120_000);
           if(kind==='room')websocketService.diagnostic('GET_ROOM_CHAT_MES','room-history-timeout');
           if (kind==='room' && fallbackOnTimeout && index+1<candidates.length && !signal?.aborted) {
             await ensureCorrelatedConnection(session,'probe');
@@ -174,11 +208,14 @@ export function requestChatHistory(name: string, page: number, kind: HistoryKind
             if (!sameChatUser(getAuthenticatedUsername()??'',currentUser)) throw new Error('Phiên xác thực đã thay đổi.', { cause: error });
             continue;
           }
+          if (malformed && !signal?.aborted) return malformed;
           throw error;
         }
         if (!(error instanceof Error) || error.message !== 'ACTION_NOT_EXIT') throw error;
       }
     }
+    // An invalid page plus an unsupported alternate is not "both unsupported".
+    if (malformed) { cooldown.set(cooldownKey(kind,name),Date.now()+120_000); return malformed; }
     unsupported.add(kind);
     throw new Error('Máy chủ trả ACTION_NOT_EXIT: cả API lịch sử mới và phiên bản cũ đều không được hỗ trợ. Đã dừng tự động tải lại để tránh spam WebSocket.');
   }));

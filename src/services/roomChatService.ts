@@ -1,19 +1,22 @@
-import { roomHistoryRowsShape } from './roomChatProtocol.ts';
 import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 /** Group-related authenticated WebSocket operations. No success is invented on timeout. */
 import { getAuthenticatedUsername } from './loginService.ts';
 import { websocketService, type WebSocketMessage } from './websocket.ts';
 import { normalizeRoomName, parseJoinRoomResponse, parseLeaveRoomResponse,
   parseRoomHistoryResponse, parseRoomSendResponse, makeRoomHistoryRequest,
-  makeRoomMessageRequest, type RoomDetails, type RoomHistoryDetails } from './roomChatProtocol.ts';
+  makeRoomMessageRequest, type RoomDetails, type RoomHistoryDetails, type RoomHistoryFailure } from './roomChatProtocol.ts';
 import type { ChatMessage } from '../types/chat.ts';
 import { requestChatHistory } from './chatHistoryTransport.ts';
 import { ensureCorrelatedConnection, quarantineResponse, UnconfirmedSendError, enqueueAuthenticatedRequest } from './requestCorrelation.ts';
 import { enqueueChatSend } from './chatSendQueue.ts';
 
-type Options={fallbackOnTimeout?:boolean;timeoutMs?:number;signal?:AbortSignal;knownMessageIds?:readonly string[]};
+type Options={fallbackOnTimeout?:boolean;fallbackOnMalformed?:boolean;timeoutMs?:number;signal?:AbortSignal;knownMessageIds?:readonly string[]};
 const groupAcknowledged = new WeakMap<WebSocket, Set<string>>();
 const TIMEOUT=10000;
+export class RoomHistoryReadError extends Error {
+  readonly members: RoomHistoryFailure['members'];
+  constructor(failure:RoomHistoryFailure) { super(failure.message); this.members=failure.members; }
+}
 function sameRoomName(left:string,right:string):boolean {
   return left.trim().toLocaleLowerCase('vi')===right.trim().toLocaleLowerCase('vi');
 }
@@ -91,17 +94,14 @@ export async function getRoomHistory(rawName:string,page=1,options:Options={}):P
   session.addEventListener('abort',abort,{once:true});
   if(options.signal?.aborted||session.aborted)abort();
   try {
-    const frame=await requestChatHistory(name,page,'room',options.timeoutMs??TIMEOUT,controller.signal,options.fallbackOnTimeout??true);
+    const frame=await requestChatHistory(name,page,'room',options.timeoutMs??TIMEOUT,controller.signal,options.fallbackOnTimeout??true,options.fallbackOnMalformed??true);
     assertCurrentSession(session);
     if(controller.signal.aborted)throw new Error('Đã hủy tải lịch sử nhóm.');
     const result=parseRoomHistoryResponse(frame,name);
     if(!result) {websocketService.diagnostic('GET_ROOM_CHAT_MES','room-history-data');throw new Error('Máy chủ trả dữ liệu lịch sử nhóm không đúng định dạng.');}
     if(result.status==='error') {websocketService.diagnostic('GET_ROOM_CHAT_MES',result.diagnostic);
-      if(result.diagnostic==='room-history-rows') {
-        const outer=frame.data as {name?:unknown;chatMess?:unknown;data?:{chatMess?:unknown}}|undefined;
-        websocketService.diagnostic('GET_ROOM_CHAT_MES',roomHistoryRowsShape(outer?.name!==undefined?outer.chatMess:outer?.data?.chatMess));
-      }
-      throw new Error(result.message);}
+      if(result.rowsShape) websocketService.diagnostic('GET_ROOM_CHAT_MES',result.rowsShape);
+      throw new RoomHistoryReadError(result);}
     websocketService.diagnostic('GET_ROOM_CHAT_MES',result.membersError?'room-history-members':'room-history-ok');
     return {room:result.room,messages:result.messages,membersError:result.membersError};
   } finally {

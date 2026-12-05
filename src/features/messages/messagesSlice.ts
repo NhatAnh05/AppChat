@@ -4,7 +4,7 @@ import { peopleChatService } from "../../services/peopleChatService.ts";
 import { mergeChatBackup } from "../../services/chatBackup.ts";
 import { mergeChatHistory } from "../../services/chatHistoryReconciliation.ts";
 import type { CreatedRoomMember } from "../../services/createRoomProtocol.ts";
-import { getRoomHistory } from "../../services/roomChatService.ts";
+import { getRoomHistory, RoomHistoryReadError } from "../../services/roomChatService.ts";
 
 type ConversationHistoryState = {
   requestId?: string;
@@ -22,19 +22,20 @@ interface MessagesState {
   historyByChat: Record<string, ConversationHistoryState>;
 }
 
+type HistoryRejection = {message:string;roomMembers?:CreatedRoomMember[]};
 type FetchHistoryArgs = { username: string; chatId: string; page?: number; force?: boolean };
 type FetchHistoryResult = { chatId: string; page: number; messages: ChatMessage[]; roomMembers?: CreatedRoomMember[]; roomMembersError?: string };
 
 export const fetchPeopleChatHistory = createAsyncThunk<
     FetchHistoryResult,
     FetchHistoryArgs,
-    { rejectValue: string }
+    { rejectValue: HistoryRejection }
 >("messages/fetchPeopleChatHistory", async ({ username, chatId, page = 1 }, { rejectWithValue, signal }) => {
   try {
     const messages = await peopleChatService.getHistory(username, page, signal);
     return { chatId, page, messages };
   } catch (error) {
-    return rejectWithValue(error instanceof Error ? error.message : "Không thể tải lịch sử tin nhắn.");
+    return rejectWithValue({message:error instanceof Error ? error.message : "Không thể tải lịch sử tin nhắn."});
   }
 }, {
   condition: ({ chatId, page = 1, force = false }, { getState }) => {
@@ -45,10 +46,10 @@ export const fetchPeopleChatHistory = createAsyncThunk<
 });
 
 export const fetchRoomChatHistory = createAsyncThunk<
-    FetchHistoryResult, FetchHistoryArgs, {rejectValue:string}
+    FetchHistoryResult, FetchHistoryArgs, {rejectValue:HistoryRejection}
 >('messages/fetchRoomChatHistory', async ({username,chatId,page=1},{rejectWithValue,signal})=>{
   try { const result = await getRoomHistory(username,page,{signal}); return {chatId,page,messages:result.messages,roomMembers:result.room.user,roomMembersError:result.membersError}; }
-  catch(error){return rejectWithValue(error instanceof Error?error.message:'Không tải được lịch sử nhóm.');}
+  catch(error){return rejectWithValue({message:error instanceof Error?error.message:'Không tải được lịch sử nhóm.',...(error instanceof RoomHistoryReadError && error.members!==undefined?{roomMembers:error.members}:{})});}
 },{
   condition:({chatId,username,page=1,force=false},{getState})=>{
     const state=getState() as {messages:MessagesState;contacts:{groups:{id:string}[]}};
@@ -68,6 +69,19 @@ const messagesSlice = createSlice({
   initialState,
   reducers: {
     resetMessages: () => initialState,
+    // CREATE/JOIN ACK is a verified snapshot, not a response to a paginated
+    // history request. Keep it available even if the history API is broken.
+    seedRoomSnapshot: (state, action:PayloadAction<{chatId:string;members:CreatedRoomMember[];messages:ChatMessage[]}>)=>{
+      const {chatId,members,messages}=action.payload;
+      if(!chatId.startsWith('room:')||messages.some(m=>m.chatId!==chatId||m.type!==1))return;
+      const history=state.historyByChat[chatId]??{loading:false,error:null,loadedPages:[],hasMore:false};
+      history.roomMembers=members;
+      history.roomMembersError=undefined;
+      state.historyByChat[chatId]=history;
+      const current=state.messages.filter(m=>m.chatId===chatId);
+      state.messages=state.messages.filter(m=>m.chatId!==chatId);
+      state.messages.push(...mergeChatHistory(current,messages));
+    },
     addMessage: (state, action: PayloadAction<ChatMessage>) => {
       const alreadyAdded = state.messages.some(
           (message) =>
@@ -177,7 +191,7 @@ const messagesSlice = createSlice({
           const history = state.historyByChat[chatId];
           if (!history || history.requestId !== action.meta.requestId) return;
           history.loading = false;
-          history.error = action.payload ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
+          history.error = action.payload?.message ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
         })
         .addCase(fetchRoomChatHistory.pending, (state, action) => {
           const chatId = action.meta.arg.chatId;
@@ -221,10 +235,16 @@ const messagesSlice = createSlice({
           const history = state.historyByChat[chatId];
           if (!history || history.requestId !== action.meta.requestId) return;
           history.loading = false;
-          history.error = action.payload ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
+          history.error = action.payload?.message ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
+          // A valid roster in a named successful response can be shown even if the page is invalid.
+          // Never mark the page loaded or synthesize messages.
+          if (action.payload?.roomMembers !== undefined) {
+            history.roomMembers = action.payload.roomMembers;
+            history.roomMembersError = undefined;
+          } else history.roomMembersError = history.error;
         });
   },
 });
 
-export const { resetMessages, addMessage, replaceMessage, setMessageStatus, removeMessage, clearConversationMessages, deleteMessage, importLocalMessages, invalidateHistory } = messagesSlice.actions;
+export const { seedRoomSnapshot, resetMessages, addMessage, replaceMessage, setMessageStatus, removeMessage, clearConversationMessages, deleteMessage, importLocalMessages, invalidateHistory } = messagesSlice.actions;
 export default messagesSlice.reducer;
