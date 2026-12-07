@@ -100,8 +100,10 @@ export class WebSocketService {
     send(event: string, data?: unknown): void {
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) throw new Error('WebSocket chưa kết nối.');
         if (!this.authenticated && event !== 'REGISTER') throw new Error('Cần đăng nhập trước khi gọi API.');
-        const payload = event === 'LOGOUT'
-            ? { action: 'onchat', data: { event: 'LOGOUT' } }
+        // LOGOUT and GET_USER_LIST are body-less operations in chat_API.xlsx.
+        // Keep their wire envelopes exact instead of attaching an empty object.
+        const payload = event === 'LOGOUT' || event === 'GET_USER_LIST'
+            ? { action: 'onchat', data: { event } }
             : { action: 'onchat', data: { event, data: data ?? {} } };
         this.socket.send(JSON.stringify(payload));
         this.log({ at: new Date().toLocaleTimeString('vi-VN'), direction: 'GỬI', event });

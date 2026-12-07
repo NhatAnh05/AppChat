@@ -48,7 +48,7 @@ async function requestList(): Promise<UserListItem[]> {
         const abort=()=>finish(new Error('Phiên đăng nhập đã thay đổi.'));
         session.addEventListener('abort',abort,{once:true});
         const timeout = setTimeout(() => {quarantineResponse(socket,'contacts');finish(new Error('Hết thời gian chờ GET_USER_LIST.'));}, 10000);
-        try { websocketService.send('GET_USER_LIST', {}); }
+        try { websocketService.send('GET_USER_LIST'); }
         catch(error) { finish(error instanceof Error ? error : new Error('Không thể gửi GET_USER_LIST.')); }
     });
 }
