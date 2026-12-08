@@ -1,4 +1,4 @@
-/** Default to observed server events. Excel profile is an explicit compatibility option. */
+/** Follow chat_API.xlsx by default; set VITE_CHAT_API_PROFILE=legacy for older aliases. */
 export function preferExcelApi(): boolean {
-  return import.meta.env?.VITE_CHAT_API_PROFILE === 'excel';
+  return import.meta.env?.VITE_CHAT_API_PROFILE !== 'legacy';
 }

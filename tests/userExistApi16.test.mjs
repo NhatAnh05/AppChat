@@ -1,11 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseUserExistResponse, USER_EXIST_REQUEST_EVENT, USER_EXIST_RESPONSE_EVENT } from '../src/services/userExistProtocol.ts';
+import { parseUserExistResponse, USER_EXIST_REQUEST_EVENT, USER_EXIST_RESPONSE_EVENT, USER_EXIST_LEGACY_REQUEST_EVENT, userExistRequestEventCandidates, userOnlineRequestEventCandidates } from '../src/services/userExistProtocol.ts';
 
-test('API 16 dùng event gửi CHAT_CHECK_USER_EXIST và nhận CHECK_USER_EXIST', () => {
-  assert.equal(USER_EXIST_REQUEST_EVENT, 'CHAT_CHECK_USER_EXIST');
+test('CHECK_USER_EXIST ưu tiên đúng event trong Excel, giữ API 16 làm fallback', () => {
+  assert.equal(USER_EXIST_REQUEST_EVENT, 'CHECK_USER_EXIST');
   assert.equal(USER_EXIST_RESPONSE_EVENT, 'CHECK_USER_EXIST');
+  assert.equal(USER_EXIST_LEGACY_REQUEST_EVENT, 'CHAT_CHECK_USER_EXIST');
+  assert.deepEqual(userExistRequestEventCandidates(true), ['CHECK_USER_EXIST', 'CHAT_CHECK_USER_EXIST']);
+  assert.deepEqual(userExistRequestEventCandidates(false), ['CHAT_CHECK_USER_EXIST', 'CHECK_USER_EXIST']);
+});
+
+test('CHECK_USER_ONLINE ưu tiên event trong Excel và giữ alias cũ làm fallback', () => {
+  assert.deepEqual(userOnlineRequestEventCandidates(true), ['CHECK_USER_ONLINE', 'CHAT_CHECK_USER_ONLINE']);
+  assert.deepEqual(userOnlineRequestEventCandidates(false), ['CHAT_CHECK_USER_ONLINE', 'CHECK_USER_ONLINE']);
 });
 
 test('API 16 phân biệt tài khoản có và không tồn tại theo data.status', () => {

@@ -3,6 +3,7 @@ import { ensureCorrelatedConnection, quarantineResponse } from './requestCorrela
 import { preferExcelApi } from './apiCompatibility.ts';
 import { websocketService, type WebSocketMessage } from "./websocket.ts";
 import { withApiProbeGate } from "./apiProbeGate.ts";
+import { USER_EXIST_REQUEST_EVENT, USER_EXIST_RESPONSE_EVENT, userExistRequestEventCandidates, userOnlineRequestEventCandidates } from './userExistProtocol.ts';
 
 
 type UserCheckResponse = { status?: unknown; user?:unknown; username?:unknown; data?:unknown };
@@ -98,12 +99,12 @@ async function checkUserOnline(username: string): Promise<boolean> {
         }
         if (onlineProtocol === 'unsupported') throw new Error(UNSUPPORTED_MESSAGE);
 
-        const candidates = onlineProtocol === 'documented' ? ['documented','alternate'] as const : ['alternate','documented'] as const;
-        for (const candidate of candidates) {
+        const candidates = userOnlineRequestEventCandidates(onlineProtocol === 'documented');
+        for (const requestEvent of candidates) {
             assertCurrentSession(session);
             try {
-                const result = await checkResponse(candidate === 'documented' ? 'CHAT_CHECK_USER_ONLINE' : 'CHECK_USER_ONLINE', 'CHECK_USER_ONLINE', username);
-                onlineProtocol = candidate;
+                const result = await checkResponse(requestEvent, 'CHECK_USER_ONLINE', username);
+                onlineProtocol = requestEvent === 'CHECK_USER_ONLINE' ? 'documented' : 'alternate';
                 return result;
             } catch (error) {
                 if (!(error instanceof Error) || error.message !== 'ACTION_NOT_EXIT') throw error;
@@ -120,7 +121,16 @@ export const userService = {
             const session=currentSessionSignal();
             await ensureCorrelatedConnection(session,'probe');
             assertCurrentSession(session);
-            return checkResponse('CHAT_CHECK_USER_EXIST', 'CHECK_USER_EXIST', username);
+            const candidates = userExistRequestEventCandidates(preferExcelApi());
+            for (const requestEvent of candidates) {
+                assertCurrentSession(session);
+                try {
+                    return await checkResponse(requestEvent, USER_EXIST_RESPONSE_EVENT, username);
+                } catch (error) {
+                    if (!(error instanceof Error) || error.message !== 'ACTION_NOT_EXIT') throw error;
+                }
+            }
+            throw new Error(`${USER_EXIST_REQUEST_EVENT} không được máy chủ hỗ trợ.`);
         });
     },
     checkUserOnline,
