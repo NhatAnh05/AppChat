@@ -8,7 +8,7 @@ const people = [{ id:1,name:'alice',to:'bob',mes:'Xin chào',createAt:'2026-11-2
 const room = {name:'Team',user:[{id:1,name:'alice'}],chatMess:[{id:2,name:'alice',to:'Team',mes:'Chào nhóm',createAt:'2026-11-22 20:00:00',type:1}]};
 
 test('Giai đoạn 1: yêu cầu lịch sử nhóm dùng GET_ROOM_CHAT_MES theo server thật', () => {
-  assert.equal(HISTORY_EVENT,'CHAT_PEOPLE_GET_MES'); // alias cũ vẫn đọc được
+  assert.equal(HISTORY_EVENT,'CHAT_PEOPLE_GET_MES'); // alias cũ chỉ dùng để đọc fallback
   assert.equal(makeRoomHistoryRequest('Team',1).data.event,'GET_ROOM_CHAT_MES');
 });
 test('Giai đoạn 1: phản hồi lịch sử cá nhân không bị nhận làm lịch sử nhóm', () => {

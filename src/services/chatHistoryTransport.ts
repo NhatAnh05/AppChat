@@ -1,12 +1,12 @@
 import { sessionQueue, assertCurrentSession, currentSessionSignal } from './sessionScope.ts';
 /**
- * The live room API uses GET_ROOM_CHAT_MES; the Excel event remains an alternate.
+ * Use the distinct history events specified by chat_API.xlsx.
+ * The older CHAT_PEOPLE_GET_MES event remains a fallback for compatible servers.
  * Optional timeout/malformed fallback uses a fresh authenticated socket.
  * Responses have no request ID, so both history types share one queue.
  */
 import { getAuthenticatedUsername } from './loginService.ts';
 import { ensureCorrelatedConnection, quarantineResponse } from './requestCorrelation.ts';
-import { preferExcelApi } from './apiCompatibility.ts';
 import { sameChatUser } from './serverMessage.ts';
 import { websocketService, type WebSocketMessage } from './websocket.ts';
 import { CHAT_HISTORY_EVENT, ROOM_HISTORY_EVENT } from './chatApiEvents.ts';
@@ -50,9 +50,12 @@ export function resetHistoryCompatibility(): void {
   preferredEvent.clear();
 }
 
-export function historyEventCandidates(kind: HistoryKind, excel = preferExcelApi()): string[] {
-  const first = preferredEvent.get(kind) ?? (excel ? HISTORY_EVENT : ALTERNATES[kind]);
-  return [...new Set([first, HISTORY_EVENT, ALTERNATES[kind]])];
+export function historyEventCandidates(kind: HistoryKind): string[] {
+  // The Excel contract uses distinct events for personal and room history.
+  // CHAT_PEOPLE_GET_MES is retained only as a compatibility fallback.
+  const documentedEvent = ALTERNATES[kind];
+  const preferred = preferredEvent.get(kind) ?? documentedEvent;
+  return [...new Set([preferred, documentedEvent, HISTORY_EVENT])];
 }
 
 

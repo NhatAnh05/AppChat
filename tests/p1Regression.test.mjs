@@ -45,9 +45,8 @@ test('P1.01/P0.03: old matching rows never confirm unacknowledged sends; differe
  const merged=mergeChatHistory([pending],[server,{...server,id:'2'}]);assert.equal(merged.length,3);assert.equal(merged.find(m=>m.id==='local:x').sendStatus,'unconfirmed');assert.equal(merged.find(m=>m.id==='1').sendStatus,undefined);
  const live=msg('live:new',{createdAt:'2026-11-28T17:01:00Z'});assert.equal(mergeChatHistory([msg('3'),live],[msg('3')]).length,2);
 });
-test('P1.03: production priority retained and literal Excel profile supported for both histories',()=>{
- resetHistoryCompatibility();assert.deepEqual(historyEventCandidates('people',false),['GET_PEOPLE_CHAT_MES','CHAT_PEOPLE_GET_MES']);assert.deepEqual(historyEventCandidates('room',false),['GET_ROOM_CHAT_MES','CHAT_PEOPLE_GET_MES']);
- assert.deepEqual(historyEventCandidates('people',true),['CHAT_PEOPLE_GET_MES','GET_PEOPLE_CHAT_MES']);assert.deepEqual(historyEventCandidates('room',true),['CHAT_PEOPLE_GET_MES','GET_ROOM_CHAT_MES']);
+test('P1.03: Excel contract uses distinct request events for personal and room histories',()=>{
+ resetHistoryCompatibility();assert.deepEqual(historyEventCandidates('people'),['GET_PEOPLE_CHAT_MES','CHAT_PEOPLE_GET_MES']);assert.deepEqual(historyEventCandidates('room'),['GET_ROOM_CHAT_MES','CHAT_PEOPLE_GET_MES']);
 });
 test('P1.04: history from a different account or peer cannot fulfill the outstanding request',async()=>{
  const s=await login();try{const p=peopleChatService.getHistory('bob');let resolved=false;void p.then(()=>{resolved=true;});await tick();s.receive(history([row(1,'mallory','alice')]));s.receive(history([row(2,'bob','mallory')]));s.receive(history([row(3,'bob','alice','hello',1)]));await tick();assert.equal(resolved,false);s.receive(history([row(4,'BOB','Alice')]));assert.equal((await p)[0].id,'4');}finally{disconnectLoginSession();}

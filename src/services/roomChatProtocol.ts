@@ -4,7 +4,6 @@ import type { ChatMessage } from '../types/chat.ts';
 import { normalizeRoomName, type CreatedRoom, type CreatedRoomMember, parseCreateRoomResponse } from './createRoomProtocol.ts';
 import { parseServerChatMessage, parseSendAcknowledgement } from './serverMessage.ts';
 import { CHAT_HISTORY_EVENT, ROOM_HISTORY_EVENT } from './chatApiEvents.ts';
-import { preferExcelApi } from './apiCompatibility.ts';
 
 export { normalizeRoomName };
 /** Local-only namespace; transport requests continue using the raw server room name. */
@@ -24,7 +23,7 @@ export function makeRoomRequest(event:'JOIN_ROOM'|'OUT_ROOM', name:string) {
 }
 export function makeRoomHistoryRequest(name:string, page:number) {
   if (!Number.isInteger(page) || page < 1) throw new Error('Trang lịch sử phải là số nguyên dương.');
-  return {action:'onchat', data:{event:preferExcelApi()?CHAT_HISTORY_EVENT:ROOM_HISTORY_EVENT, data:{name:normalizeRoomName(name),page}}};
+  return {action:'onchat', data:{event:ROOM_HISTORY_EVENT, data:{name:normalizeRoomName(name),page}}};
 }
 export function makeRoomMessageRequest(name:string, content:string) {
   if (!content.trim()) throw new Error('Nhập nội dung tin nhắn nhóm.');

@@ -25,7 +25,7 @@ Các lệnh khác:
 ## API và phiên đăng nhập
 
 - WebSocket mặc định: `wss://chat.longapp.io.vn/chat/chat`; có thể đổi qua `VITE_CHAT_WS_URL`.
-- Lịch sử người dùng và nhóm **đều gửi** `CHAT_PEOPLE_GET_MES`. Phản hồi **lỗi nhóm** có thể dùng `GET_ROOM_CHAT_MES` theo tài liệu API.
+- Lịch sử chat 1-1 gửi `GET_PEOPLE_CHAT_MES`; lịch sử nhóm gửi `GET_ROOM_CHAT_MES` theo `chat_API.xlsx`. `CHAT_PEOPLE_GET_MES` chỉ được giữ làm event tương thích dự phòng cho máy chủ dùng giao thức cũ.
 - Không có request ID cho lịch sử hoặc ACK gửi tin. Các yêu cầu được tuần tự hóa để hạn chế ghép nhầm, nhưng phản hồi muộn từ server vẫn là giới hạn giao thức.
 - Mã `RE_LOGIN_CODE` được lưu trong `sessionStorage` theo tab, không còn lưu trong Redux hoặc `localStorage`. Frontend vẫn có nguy cơ XSS; khi triển khai công khai cần chính sách CSP và kiểm tra an toàn phụ thuộc.
 - Tin nhắn, ảnh và nhóm cần **server thực** để lưu và đồng bộ. Media server localhost chỉ phục vụ tệp trong cùng máy nếu chưa có domain/proxy công khai.
