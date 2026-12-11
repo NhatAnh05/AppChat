@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useDispatch, useSelector, useStore } from 'react-redux'
 import { addMessage, replaceMessage, setMessageStatus, fetchPeopleChatHistory, fetchRoomChatHistory } from '../features/messages/messagesSlice'
 import type { AppDispatch, RootState } from '../store/store'
+import { isHidden } from '../services/p4MessageTools.ts';
+import { resolveLocalMediaUrl } from '../services/mediaMessage.ts';
+import { parseInteraction } from '../services/messageInteractions';
 import type { MessagePreferences } from "../services/p4MessageTools.ts";
 import MessageList from './MessageList'
 import GroupRoleOverview from './GroupRoleOverview'
@@ -13,8 +16,8 @@ import { eligibleInviteFriends, makeRoomInviteCode, makeRoomInviteLink, makeRoom
 import { peopleChatService, UnconfirmedSendError } from '../services/peopleChatService.ts';
 import { groupOwnership, readableGroupError } from '../services/groupManagement.ts'
 import { isHistoryUnsupported } from '../services/chatHistoryTransport.ts'
-import { normalizeSearch } from '../services/messageWorkspace.ts'
-import { hasLinkedServerHistory } from '../services/chatHistoryReconciliation.ts';
+import { collectLoadedMedia, humanText, isUserMessage, normalizeSearch } from '../services/messageWorkspace.ts'
+import { historyDisplayMessages, hasLinkedServerHistory } from '../services/chatHistoryReconciliation.ts';
 import { displayRoomRoster, observedRoomSenders } from '../services/roomRoster.ts';
 import { HISTORY_REFRESH_MS } from '../services/chatRefreshPolicy.ts'
 
@@ -53,6 +56,8 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
     const [session] = useState(currentSessionSignal)
     const [favoriteView,setFavoriteView]=useState<'all'|'media'>('all');
     const [detailOpen, setDetailOpen] = useState(false)
+    const [detailView,setDetailView]=useState<{view:'all'|'media'; sequence:number}>({view:'all',sequence:0});
+    const openDetailView=(view:'all'|'media')=>{setDetailView(old=>({view,sequence:old.sequence+1}));setDetailOpen(false);};
     const [groupTab,setGroupTab]=useState<'members'|'invite'|'settings'>('members')
     const [toolsOpen, setToolsOpen] = useState(false)
     const [memberQuery, setMemberQuery] = useState('')
@@ -195,6 +200,11 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
         )
     }
 
+    const detailRows=historyDisplayMessages(allMessages.filter(m=>m.chatId===chat.id));
+    const recalledIds=new Set(detailRows.flatMap(m=>{const e=parseInteraction(m.content);return e?.kind==='control'&&e.action==='recall'?[e.targetId]:[];}));
+    const detailMessages=detailRows.filter(m=>isUserMessage(m)&&!isHidden(m,messagePreferences)&&!recalledIds.has(m.id)&&!recalledIds.has(m.reconciledLiveId??''));
+    const detailMedia=collectLoadedMedia(detailMessages);
+    const detailLinks=[...new Set(detailMessages.filter(m=>!collectLoadedMedia([m]).length).flatMap(m=>humanText(m).match(/https?:\/\/[^\s<>"']+/g)??[]))];
     return (<main className={`chat-window${favoriteMode?" favorite-chat-window":""}`}>
             <header className="chat-window-header">
                 {onBack && <button type="button" className="chat-circle-btn lyra-mobile-back" aria-label="Quay lại danh sách" onClick={onBack}><i className="bi bi-chevron-left" /></button>}
@@ -228,14 +238,24 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
             </header>
 
             {detailOpen && <div className="lyra-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setDetailOpen(false) }}>
-                <section className={`lyra-detail-card${chat.kind==='group'?' lyra-group-detail-card':''}`} role="dialog" aria-modal="true" aria-label={chat.kind === "group" ? "Thông tin nhóm" : "Thông tin trang cá nhân"}>
+                <section className={`lyra-detail-card${chat.kind==='group'?' lyra-group-detail-card':' conversation-info-card'}`} role="dialog" aria-modal="true" aria-label={chat.kind === "group" ? "Thông tin nhóm" : "Thông tin trang cá nhân"}>
                     {chat.kind==='group'?<div className="lyra-group-dialog-header"><span className="lyra-group-member-avatar">{chat.avatar}</span><div><h2>{chat.displayName??chat.name}</h2><small>{rosterLabel}</small></div><button className="lyra-icon-close" onClick={()=>setDetailOpen(false)} aria-label="Đóng thông tin nhóm"><i className="bi bi-x-lg" /></button></div>:<>
-                    <button className="lyra-icon-close" onClick={() => setDetailOpen(false)} aria-label="Đóng"><i className="bi bi-x-lg" /></button>
-                    <div className="lyra-detail-cover" />
-                    <div className="lyra-detail-avatar" style={{background:chat.avatarColor}}>{chat.avatar}</div>
-                    <h2>{chat.displayName??chat.name}</h2><span className="lyra-detail-status">{chat.online === true ? "Đang hoạt động" : chat.online === false ? "Máy chủ báo ngoại tuyến" : "Chưa rõ trạng thái"}</span>
-                    <div className="lyra-detail-info"><i className="bi bi-at" /><div><small>Tên tài khoản</small><strong>{chat.name}</strong></div></div>
-                    <div className="lyra-detail-info"><i className="bi bi-shield-check" /><div><small>Thông tin tài khoản</small><span>Hồ sơ chỉ hiển thị dữ liệu máy chủ cung cấp</span></div></div>
+                    <div className="conversation-info-banner"><h3><i className="bi bi-info-circle"/> Thông tin cuộc trò chuyện</h3><button type="button" className="lyra-icon-close" onClick={()=>setDetailOpen(false)} aria-label="Đóng"><i className="bi bi-x-lg"/></button></div>
+                    <div className="conversation-info-profile"><div className="lyra-detail-avatar" style={{background:chat.avatarColor}}>{chat.avatar}{chat.online===true&&<span className="conversation-online-dot"/>}</div><h2>{chat.displayName??chat.name}</h2><span className="lyra-detail-status">{chat.online===true?'Đang hoạt động':chat.online===false?'Máy chủ báo ngoại tuyến':'Chưa rõ trạng thái'}</span></div>
+                    <div className="conversation-info-actions">
+                      <button onClick={()=>{setDetailOpen(false);setCallMode('voice');}}><i className="bi bi-telephone"/>Gọi thoại</button>
+                      <button onClick={()=>{setDetailOpen(false);setCallMode('video');}}><i className="bi bi-camera-video"/>Gọi video</button>
+                      <button disabled title="Chưa hỗ trợ ghim cuộc trò chuyện"><i className="bi bi-pin-angle"/>Ghim</button>
+                      <button disabled title="Chưa hỗ trợ tắt thông báo riêng"><i className="bi bi-bell"/>Tắt thông báo</button>
+                      <button onClick={()=>{setDetailOpen(false);setToolsOpen(true);}}><i className="bi bi-three-dots"/>Khác</button>
+                    </div>
+                    <div className="conversation-info-sections">
+                    <section className="conversation-info-media"><button className="conversation-info-row" onClick={()=>openDetailView('media')}><i className="bi bi-images"/><strong>Ảnh, video, tệp</strong><span>{detailMedia.length} mục</span><i className="bi bi-chevron-right"/></button><div className="conversation-info-thumbs">{detailMedia.filter(m=>m.kind==='image'||m.kind==='gif').slice(-3).map(m=><button key={`${m.messageId}-${m.index}`} onClick={()=>openDetailView('media')}><img alt={m.name} src={resolveLocalMediaUrl(m.url,window.location.origin,Boolean(import.meta.env.DEV&&import.meta.env.VITE_LYRA_LOCAL_MEDIA==='1'))} referrerPolicy="no-referrer"/></button>)}<button onClick={()=>openDetailView('media')}>+ Xem tất cả</button></div></section>
+                    <details><summary className="conversation-info-row"><i className="bi bi-link-45deg"/><strong>Liên kết đã chia sẻ</strong><span>{detailLinks.length} link</span><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content">{detailLinks.length?detailLinks.map(url=><a key={url} href={url} target="_blank" rel="noopener noreferrer">{url}</a>):'Chưa có liên kết trong lịch sử đã tải.'}</div></details>
+                    <button className="conversation-info-row" onClick={()=>openDetailView('all')}><i className="bi bi-calendar3"/><strong>Lịch sử cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></button>
+                    <details><summary className="conversation-info-row"><i className="bi bi-sliders"/><strong>Cài đặt cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content"><button disabled={!onToggleFavorite} onClick={onToggleFavorite}>{isFavorite?'Bỏ yêu thích':'Thêm vào yêu thích'}</button></div></details>
+                    <details><summary className="conversation-info-row"><i className="bi bi-shield"/><strong>Bảo mật & quyền riêng tư</strong><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content">Tên tài khoản: {chat.name}. Hồ sơ chỉ hiển thị dữ liệu máy chủ cung cấp.</div></details>
+                    </div><button className="conversation-info-delete" disabled title="API chưa hỗ trợ xóa cuộc trò chuyện"><i className="bi bi-trash"/> Xóa cuộc trò chuyện</button>
                     </>}
                     {chat.kind === 'group' && <section className="lyra-group-members">
                         <div className="lyra-group-tabs" aria-label="Nội dung nhóm">
@@ -322,7 +342,7 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                         </>}
                         </div>
                     </section>}
-                    <button className="lyra-main-action" onClick={() => setDetailOpen(false)}><i className="bi bi-chat-dots" /> Quay lại trò chuyện</button>
+                    {chat.kind==='group'&&<button className="lyra-main-action" onClick={() => setDetailOpen(false)}><i className="bi bi-chat-dots" /> Quay lại trò chuyện</button>}
                 </section>
             </div>}
             {callMode && <div className="lyra-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setCallMode(null) }}>
@@ -345,7 +365,8 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                 onMessagePreferences={onMessagePreferences}
                 isPeopleChat={chat.kind === 'people'}
                 onReply={setReplyTo}
-                requestedView={favoriteMode?favoriteView:undefined}
+                requestedView={favoriteMode?favoriteView:detailView.view}
+                requestedViewSequence={detailView.sequence}
                 toolsOpen={toolsOpen}
                 onCloseTools={() => setToolsOpen(false)}
             />

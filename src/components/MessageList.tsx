@@ -26,6 +26,7 @@ type MessageListProps = {
   onMessagePreferences: (next:MessagePreferences)=>void;
   isPeopleChat: boolean;
   onReply?: (reply: ReplyReference) => void;
+  requestedViewSequence?: number;
   requestedView?: 'all' | 'media';
   toolsOpen?: boolean;
   onCloseTools?: () => void;
@@ -34,7 +35,7 @@ type ViewMode = 'all' | 'saved' | 'media' | 'pinned';
 type MediaFilter = 'all' | 'image' | 'video' | 'file' | 'audio';
 type ForwardTarget = {id: string; name: string; kind: 'people' | 'group'};
 
-export default function MessageList({ chatId, currentUserId, username, messagePreferences, onMessagePreferences, isPeopleChat, onReply, requestedView, toolsOpen = false, onCloseTools }: MessageListProps) {
+export default function MessageList({ chatId, currentUserId, username, messagePreferences, onMessagePreferences, isPeopleChat, onReply, requestedView, requestedViewSequence, toolsOpen = false, onCloseTools }: MessageListProps) {
   const dispatch = useDispatch<AppDispatch>();
   const [workspaceSession] = useState(currentSessionSignal);
   const [pending, setPending] = useState<ReactionEvent[]>([]);
@@ -55,9 +56,13 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
   const [view, setView] = useState<ViewMode>('all');
   const [search, setSearch] = useState('');
   const [filters,setFilters]=useState(emptyFilters);
+  const [draftFilters,setDraftFilters]=useState(emptyFilters);
+  const [draftSearch,setDraftSearch]=useState('');
+  const [advancedOpen,setAdvancedOpen]=useState(true);
+  useEffect(()=>{if(toolsOpen){setDraftFilters(filters);setDraftSearch(search);}},[toolsOpen,filters,search]);
   const searching=Boolean(search.trim())||hasFilters(filters);
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
-  useEffect(()=>{if(requestedView){setView(requestedView);setSearch('');setFilters(emptyFilters());setMediaFilter('all');}},[requestedView]);
+  useEffect(()=>{if(requestedView){setView(requestedView);setSearch('');setFilters(emptyFilters());setMediaFilter('all');}},[requestedView,requestedViewSequence]);
   const [bookmarks, setBookmarks] = useState<string[]>(() => readMessageBookmarks(currentUserId, chatId));
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -350,36 +355,41 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
       {toolsOpen && createPortal(<div className={`lyra-tools-modal-backdrop${document.querySelector('.theme-dark') ? ' theme-dark' : ''}`} onMouseDown={event => { if (event.target === event.currentTarget) onCloseTools?.(); }}>
         <section className="lyra-tools-dialog" role="dialog" aria-modal="true" aria-label="Công cụ tin nhắn">
           <header className="lyra-tools-dialog-header">
-            <strong><i className="bi bi-sliders" aria-hidden="true" /> Công cụ tin nhắn</strong>
+            <div className="lyra-tools-title"><i className="bi bi-sliders" aria-hidden="true" /><div><strong>Công cụ tin nhắn</strong><p>Quản lý, lọc và xử lý tin nhắn trong cuộc trò chuyện này.</p></div></div>
             <button type="button" aria-label="Đóng công cụ" onClick={onCloseTools}><i className="bi bi-x-lg" /></button>
           </header>
           <div className="lyra-workspace-expandable">
             <div className="lyra-workspace-tabs">
-              <button type="button" className={view==='all'?'is-active':''} onClick={() => { setView('all'); onCloseTools?.(); }}><i className="bi bi-chat-dots"/> Tin nhắn</button>
-              <button type="button" className={view==='saved'?'is-active':''} onClick={() => { setView('saved'); onCloseTools?.(); }}><i className="bi bi-bookmark-star"/> Đã lưu ({bookmarkedCount})</button>
-              <button type="button" className={view==='pinned'?'is-active':''} onClick={()=>{setView('pinned');onCloseTools?.();}}><i className="bi bi-pin-angle"/> Đã ghim ({pinnedMessages.length})</button>
-              <button type="button" className={view==='media'?'is-active':''} onClick={() => { setView('media'); onCloseTools?.(); }}><i className="bi bi-images"/> Ảnh & tệp ({library.length})</button>
-              <button type="button" className={selecting?'is-active':''} onClick={() => { setSelecting(!selecting); setSelectedIds([]); setView('all'); onCloseTools?.(); }}><i className="bi bi-check2-square"/> Chọn nhiều</button>
+              <button type="button" className={view==='all'?'is-active':''} onClick={() => { setView('all'); }}><i className="bi bi-chat-dots"/> Tin nhắn</button>
+              <button type="button" className={view==='saved'?'is-active':''} onClick={() => { setView('saved'); }}><i className="bi bi-bookmark-star"/> Đã lưu ({bookmarkedCount})</button>
+              <button type="button" className={view==='pinned'?'is-active':''} onClick={()=>{setView('pinned');}}><i className="bi bi-pin-angle"/> Đã ghim ({pinnedMessages.length})</button>
+              <button type="button" className={view==='media'?'is-active':''} onClick={() => { setView('media'); }}><i className="bi bi-images"/> Ảnh & tệp ({library.length})</button>
             </div>
+            <div className="lyra-tools-search-row">
+              <button type="button" className={selecting?'is-active':''} onClick={() => { setSelecting(!selecting); setSelectedIds([]); setView('all'); onCloseTools?.(); }}><i className="bi bi-check2-square"/> Chọn nhiều</button>
             {view !== 'media' ? <label className="lyra-workspace-search"><i className="bi bi-search" aria-hidden="true"/>
-              <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Tìm tin nhắn đã tải (hỗ trợ không dấu)..." aria-label="Tìm tin nhắn trong hội thoại" />
-              {search && <button type="button" onClick={() => setSearch('')} aria-label="Xóa tìm kiếm">×</button>}
+              <input type="search" value={draftSearch} onChange={event => setDraftSearch(event.target.value)} placeholder="Tìm tin nhắn (nội dung, người gửi, ...)" aria-label="Tìm tin nhắn trong hội thoại" />
+              {draftSearch && <button type="button" onClick={() => setDraftSearch('')} aria-label="Xóa tìm kiếm">×</button>}
             </label> : <label className="lyra-workspace-media-filter">Lọc tệp
               <select value={mediaFilter} onChange={event => setMediaFilter(event.target.value as MediaFilter)}>
                 <option value="all">Tất cả</option><option value="image">Ảnh & GIF</option><option value="video">Video</option><option value="audio">Ghi âm</option><option value="file">Tệp</option>
               </select>
             </label>}
-            {view!=='media'&&<div className="p4-search-filters">
-              <label>Người gửi<input value={filters.sender} onChange={e=>setFilters({...filters,sender:e.target.value})} placeholder="Tên người gửi"/></label>
-              <label>Từ ngày<input type="date" value={filters.from} onChange={e=>setFilters({...filters,from:e.target.value})}/></label>
-              <label>Đến ngày<input type="date" value={filters.to} onChange={e=>setFilters({...filters,to:e.target.value})}/></label>
-              <label>Loại nội dung<select value={filters.kind} onChange={e=>setFilters({...filters,kind:e.target.value as SearchFilters['kind']})}><option value="all">Tất cả</option><option value="text">Văn bản</option><option value="image">Ảnh & GIF</option><option value="video">Video</option><option value="audio">Ghi âm</option><option value="file">Tệp</option><option value="sticker">Sticker</option></select></label>
-              {filters.from&&filters.to&&filters.from>filters.to&&<small role="alert">Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.</small>}
-              <button type="button" onClick={()=>{setSearch('');setFilters(emptyFilters());}}>Xóa bộ lọc</button>
-            </div>}
+            </div>
+            {view!=='media'&&<section className="lyra-tools-advanced">
+              <button type="button" className="lyra-tools-advanced-toggle" aria-expanded={advancedOpen} onClick={()=>setAdvancedOpen(v=>!v)}><i className="bi bi-funnel"/> Bộ lọc nâng cao <i className={`bi bi-chevron-${advancedOpen?'up':'down'}`}/></button>
+              {advancedOpen&&<div className="p4-search-filters">
+              <label>Người gửi<select value={draftFilters.sender} onChange={e=>setDraftFilters({...draftFilters,sender:e.target.value})}><option value="">Tất cả người gửi</option>{[...new Map(visibleMessages.map(m=>[m.senderId,m.senderName||m.senderId])).entries()].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+              <label>Từ ngày<input type="date" value={draftFilters.from} onChange={e=>setDraftFilters({...draftFilters,from:e.target.value})}/></label>
+              <label>Đến ngày<input type="date" value={draftFilters.to} onChange={e=>setDraftFilters({...draftFilters,to:e.target.value})}/></label>
+              <label>Loại nội dung<select value={draftFilters.kind} onChange={e=>setDraftFilters({...draftFilters,kind:e.target.value as SearchFilters['kind']})}><option value="all">Tất cả</option><option value="text">Văn bản</option><option value="image">Ảnh & GIF</option><option value="video">Video</option><option value="audio">Ghi âm</option><option value="file">Tệp</option><option value="sticker">Sticker</option></select></label>
+              {draftFilters.from&&draftFilters.to&&draftFilters.from>draftFilters.to&&<small role="alert">Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.</small>}
+              </div>}
+            </section>}
+            <div className="lyra-tools-filter-actions"><button type="button" onClick={()=>{setDraftSearch('');setDraftFilters(emptyFilters());setMediaFilter('all');}}><i className="bi bi-arrow-counterclockwise"/> Xóa bộ lọc</button><button type="button" disabled={view!=='media'&&Boolean(draftFilters.from&&draftFilters.to&&draftFilters.from>draftFilters.to)} onClick={()=>{setSearch(view==='media'?'':draftSearch);setFilters(view==='media'?emptyFilters():draftFilters);onCloseTools?.();}}><i className="bi bi-funnel"/> Áp dụng</button></div>
             {hiddenTotal>0&&<button type="button" onClick={()=>{try{onMessagePreferences(restoreHidden(messagePreferences,chatId));setFeedback('Đã khôi phục tin ẩn cục bộ.');}catch(error){setFeedback(error instanceof Error?error.message:'Không lưu được thay đổi.');}onCloseTools?.();}}>Khôi phục {hiddenTotal} tin đã ẩn ở phía bạn</button>}
-            <small>Chỉ tìm trong những tin đã tải, ngày theo giờ Việt Nam. Ghim và ẩn chỉ áp dụng trên trình duyệt này.</small>
-            <details><summary>Tính năng cần API máy chủ</summary><small>Chỉnh sửa, thu hồi với mọi người, trạng thái đang nhập, đã nhận và đã xem chưa được API hỗ trợ. Xác nhận gửi không đồng nghĩa người nhận đã đọc.</small></details>
+            <small className="lyra-tools-note"><i className="bi bi-cloud-check-fill"/> Chỉ tìm trong tin nhắn đã tải của cuộc trò chuyện hiện tại, ngày theo giờ Việt Nam.</small>
+            <details><summary>Tính năng cần API máy chủ</summary><small>Các thao tác mở rộng dùng giao thức LyraChat trên SEND_CHAT, cần client tương thích. API giảng viên chưa được xác minh hỗ trợ trực tiếp. Xác nhận gửi không đồng nghĩa người nhận đã đọc.</small></details>
           </div>
         </section>
       </div>, document.body)}
