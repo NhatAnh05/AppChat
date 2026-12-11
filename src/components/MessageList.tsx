@@ -2,18 +2,14 @@ import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '..
 import { resolveLocalMediaUrl, mediaMessagePreview } from "../services/mediaMessage.ts";
 import { historyDisplayMessages } from "../services/chatHistoryReconciliation.ts";
 import { parseChatTime } from "../utils/chatTime";
-<<<<<<< HEAD
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-=======
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
 import { useDispatch, useSelector } from "react-redux";
 import { createPortal } from "react-dom";
-import { fetchPeopleChatHistory, fetchRoomChatHistory, addMessage } from "../features/messages/messagesSlice";
+import { fetchPeopleChatHistory, fetchRoomChatHistory, addMessage, removeMessage } from "../features/messages/messagesSlice";
 import type { AppDispatch, RootState } from "../store/store";
 import type { ChatMessage } from "../types/chat";
 import MessageItem from "./MessageItem";
-import { parseInteraction, visibleMessageContent, makeReaction, type ReplyReference } from "../services/messageInteractions";
+import { parseInteraction, visibleMessageContent, makeReaction, makeControl, type ControlKind, type ReplyReference } from "../services/messageInteractions";
 import { peopleChatService } from "../services/peopleChatService";
 import { sendRoomMessage } from "../services/roomChatService.ts";
 import { roomChatId, roomNameFromChatId } from "../services/roomChatProtocol.ts";
@@ -38,11 +34,7 @@ type ViewMode = 'all' | 'saved' | 'media' | 'pinned';
 type MediaFilter = 'all' | 'image' | 'video' | 'file' | 'audio';
 type ForwardTarget = {id: string; name: string; kind: 'people' | 'group'};
 
-<<<<<<< HEAD
 export default function MessageList({ chatId, currentUserId, username, messagePreferences, onMessagePreferences, isPeopleChat, onReply, requestedView, toolsOpen = false, onCloseTools }: MessageListProps) {
-=======
-export default function MessageList({ chatId, currentUserId, username, messagePreferences, onMessagePreferences, isPeopleChat, onReply, toolsOpen = false, onCloseTools }: MessageListProps) {
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
   const dispatch = useDispatch<AppDispatch>();
   const [workspaceSession] = useState(currentSessionSignal);
   const [pending, setPending] = useState<ReactionEvent[]>([]);
@@ -76,10 +68,30 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
 
   const chatMessages = useMemo(() => messages.filter(message => message.chatId === chatId)
     .slice().sort((a, b) => parseChatTime(a.orderAt ?? a.createdAt) - parseChatTime(b.orderAt ?? b.createdAt)), [messages, chatId]);
-  const visibleMessages = useMemo(() => historyDisplayMessages(chatMessages).filter(m=>isUserMessage(m)&&!isHidden(m,messagePreferences)), [chatMessages,messagePreferences]);
+  const controls = useMemo(()=>{
+    const edits=new Map<string,string>(), recalled=new Set<string>(), pins=new Map<string,boolean>(), receipts=new Map<string,string>(); let typing=0;
+    for(const row of chatMessages){const e=parseInteraction(row.content);if(e?.kind!=='control')continue;
+      if(e.action==='typing'){if(row.senderId.toLowerCase()!==currentUserId.toLowerCase())typing=Math.max(typing,parseChatTime(row.createdAt));continue;}
+      const target=chatMessages.find(m=>m.id===e.targetId||m.reconciledLiveId===e.targetId);if(!target||!isUserMessage(target))continue;
+      const owner=target.senderId.toLowerCase()===row.senderId.toLowerCase();
+      if(owner&&e.action==='edit'&&e.text?.trim()&&!recalled.has(target.id))edits.set(target.id,e.text);
+      if(owner&&e.action==='recall')recalled.add(target.id);
+      if(e.action==='pin'||e.action==='unpin')pins.set(target.id,e.action==='pin');
+      if(!owner&&e.action==='seen')receipts.set(target.id,'Đã xem');
+      if(!owner&&e.action==='delivered'&&!receipts.has(target.id))receipts.set(target.id,'Đã nhận');
+    }return {edits,recalled,pins,receipts,typing};
+  },[chatMessages,currentUserId]);
+  const visibleMessages = useMemo(() => historyDisplayMessages(chatMessages).filter(m=>isUserMessage(m)&&!isHidden(m,messagePreferences)).map(m=>({...m,content:controls.recalled.has(m.id)?'Tin nhắn đã được thu hồi':controls.edits.get(m.id)??m.content})), [chatMessages,messagePreferences,controls]);
+  const pinned=(m:ChatMessage)=>controls.pins.get(m.id)??isPinned(m,messagePreferences);
+  const sendControl=async(action:ControlKind,targetId:string,text?:string)=>{if(!isPeopleChat||!isCurrentSession(workspaceSession))return;try{const confirmed=await peopleChatService.sendMessage(currentUserId,chatId,makeControl(action,targetId,text),chatMessages.map(m=>m.id));if(confirmed&&isCurrentSession(workspaceSession))dispatch(addMessage(confirmed));}catch(e){setFeedback(e instanceof Error?e.message:'Không đồng bộ được thao tác.');}};
+  const receiptSent=useRef(new Set<string>());
+  const retrying=useRef(new Set<string>());
+  useEffect(()=>{if(!isPeopleChat||document.visibilityState!=='visible'||!document.hasFocus())return;const target=visibleMessages.filter(m=>stableMessage(m)&&m.senderId.toLowerCase()!==currentUserId.toLowerCase()).at(-1);if(!target||receiptSent.current.has(target.id))return;receiptSent.current.add(target.id);void sendControl('seen',target.id);},[visibleMessages,isPeopleChat,currentUserId]);
+  const [clock,setClock]=useState(Date.now());useEffect(()=>{const t=setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(t);},[]);
+  const retry=async(m:ChatMessage)=>{if(m.sendStatus!=='failed'||!isPeopleChat||retrying.current.has(m.id))return;retrying.current.add(m.id);try{const confirmed=await peopleChatService.sendMessage(currentUserId,chatId,m.content,chatMessages.map(x=>x.id));if(confirmed&&isCurrentSession(workspaceSession)){dispatch(removeMessage({chatId,id:m.id}));dispatch(addMessage(confirmed));}}catch(e){setFeedback(e instanceof Error?e.message:'Gửi lại thất bại.');}finally{retrying.current.delete(m.id);}};
   const library = useMemo(() => collectLoadedMedia(visibleMessages), [visibleMessages]);
   const found = useMemo(() => filterMessages(visibleMessages,search,filters),[visibleMessages,search,filters]);
-  const pinnedMessages=visibleMessages.filter(m=>isPinned(m,messagePreferences));
+  const pinnedMessages=visibleMessages.filter(pinned);
   const hiddenTotal=hiddenCount(messagePreferences,chatId);
   const changePreference=(message:ChatMessage,action:'pin'|'hide')=>{
     try {onMessagePreferences(updatePreferences(messagePreferences,message,action));
@@ -87,7 +99,7 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
       else setFeedback(isPinned(message,messagePreferences)?'Đã bỏ ghim cục bộ.':'Đã ghim cục bộ.');
     }catch(error){setFeedback(error instanceof Error?error.message:'Không lưu được thay đổi.');}
   };
-  const shownMessages = view === 'saved' ? found.filter(m => bookmarks.includes(bookmarkId(m))) : view==='pinned'?found.filter(m=>isPinned(m,messagePreferences)):found;
+  const shownMessages = view === 'saved' ? found.filter(m => bookmarks.includes(bookmarkId(m))) : view==='pinned'?found.filter(pinned):found;
   const mediaItems = library.filter(media => mediaFilter === 'all' || media.kind === mediaFilter || (mediaFilter === 'image' && media.kind === 'gif'));
   const bookmarkedCount = visibleMessages.filter(m => bookmarks.includes(bookmarkId(m))).length;
   const selectedMessages = visibleMessages.filter(m => selectedIds.includes(m.id));
@@ -281,7 +293,7 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
   return (
     <div className="lyra-conversation-content">
       {view!=='all'||searching||pinnedMessages.length>0 ? <div className="p4-message-toolbar">
-        {pinnedMessages.length>0 && <button type="button" onClick={()=>{setView('pinned');setSearch('');setFilters(emptyFilters());}}><i className="bi bi-pin-angle-fill"/> {pinnedMessages.length} tin ghim cục bộ</button>}
+        {pinnedMessages.length>0 && <button type="button" onClick={()=>{setView('pinned');setSearch('');setFilters(emptyFilters());}}><i className="bi bi-pin-angle-fill"/> {pinnedMessages.length} tin ghim</button>}
         {view!=='all'||searching ? <button type="button" onClick={()=>{setView('all');setSearch('');setFilters(emptyFilters());}}>Về toàn bộ tin nhắn</button>:null}
         {searching&&view!=='media'&&<span>{shownMessages.length} kết quả trong lịch sử đã tải</span>}
       </div>:null}
@@ -308,16 +320,12 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
         </article>;})}
       </div> : <>
         {shownMessages.length===0 && firstPageLoaded && !history?.loading && !history?.error && <p className="empty-messages">{searching?'Không tìm thấy tin nhắn phù hợp.':view==='saved'?'Chưa có tin nhắn đã lưu trong phần lịch sử đang tải.':view==='pinned'?'Chưa có tin ghim trong lịch sử đã tải.':'Không có tin nhắn hiển thị.'}</p>}
-<<<<<<< HEAD
         {shownMessages.map((message,index) => {
           const dayLabel=(value:string)=>{const stamp=parseChatTime(value);return Number.isFinite(stamp)?new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',day:'numeric',month:'long',year:'numeric'}).format(stamp):'';};
           const day=dayLabel(message.createdAt);
           return <Fragment key={`${message.chatId}-${message.id}`}>
           {day && (index===0 || day!==dayLabel(shownMessages[index-1].createdAt)) && <div className="lyra-day-divider"><span>{day===dayLabel(new Date().toISOString())?'Hôm nay, ':''}{day}</span></div>}
           <MessageItem
-=======
-        {shownMessages.map(message => <MessageItem key={`${message.chatId}-${message.id}`}
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
           message={message} currentUserId={currentUserId}
           reactions={Array.from(reactions.get(message.id)?.values()??[]).flatMap(set=>[...set])}
           currentReactions={[...(reactions.get(message.id)?.get(currentUserId.toLowerCase())??new Set<string>())]}
@@ -328,17 +336,17 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
           onForward={()=>openForward([message.id])}
           selecting={selecting} selected={selectedIds.includes(message.id)} onSelect={()=>toggleSelection(message.id)}
           highlighted={searching}
-          pinned={isPinned(message,messagePreferences)}
-          onPin={stableMessage(message)?()=>changePreference(message,'pin'):undefined}
+          pinned={pinned(message)} receipt={controls.receipts.get(message.id)} edited={controls.edits.has(message.id)} recalled={controls.recalled.has(message.id)}
+          onEdit={isPeopleChat&&stableMessage(message)&&message.senderId.toLowerCase()===currentUserId.toLowerCase()&&!controls.recalled.has(message.id)&&!message.content.startsWith('LYRA_')?()=>{const value=window.prompt('Chỉnh sửa tin nhắn',message.content);if(value?.trim()&&value.length<=6000)void sendControl('edit',message.id,value.trim());}:undefined}
+          onRecall={isPeopleChat&&stableMessage(message)&&message.senderId.toLowerCase()===currentUserId.toLowerCase()&&!controls.recalled.has(message.id)?()=>{if(window.confirm('Thu hồi tin nhắn?'))void sendControl('recall',message.id);}:undefined}
+          onRetry={isPeopleChat&&message.sendStatus==='failed'?()=>void retry(message):undefined}
+          onPin={stableMessage(message)?()=>isPeopleChat?void sendControl(pinned(message)?'unpin':'pin',message.id):changePreference(message,'pin'):undefined}
           onHide={stableMessage(message)?()=>{if(window.confirm('Ẩn tin này trên trình duyệt của bạn? Người khác vẫn thấy tin.'))changePreference(message,'hide');}:undefined}
-<<<<<<< HEAD
         /></Fragment>;})}
-=======
-        />)}
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
       </>}
       </div>
       </div>
+      {isPeopleChat&&clock-controls.typing<6000&&clock>=controls.typing&&<small className="lyra-typing-note">{username} đang soạn tin nhắn…</small>}
       {toolsOpen && createPortal(<div className={`lyra-tools-modal-backdrop${document.querySelector('.theme-dark') ? ' theme-dark' : ''}`} onMouseDown={event => { if (event.target === event.currentTarget) onCloseTools?.(); }}>
         <section className="lyra-tools-dialog" role="dialog" aria-modal="true" aria-label="Công cụ tin nhắn">
           <header className="lyra-tools-dialog-header">

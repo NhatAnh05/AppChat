@@ -1948,7 +1948,6 @@ body { letter-spacing: 0; }
 .lyra-media-draft button:disabled,.lyra-media-extra button:disabled{opacity:.5;cursor:not-allowed;}
 .lyra-draft-files{display:grid;gap:6px;max-height:210px;overflow:auto;}.lyra-draft-row{display:flex;align-items:center;gap:8px;min-width:0;}.lyra-draft-row>img,.lyra-draft-row>video{width:64px;height:52px;object-fit:contain;border-radius:6px;}.lyra-draft-row>div{flex:1;min-width:0;display:grid;gap:3px;}.lyra-draft-row strong,.lyra-draft-row small{overflow-wrap:anywhere;}.lyra-draft-row progress{width:100%;accent-color:#21846b;}.lyra-media-draft textarea{width:100%;box-sizing:border-box;resize:vertical;}.lyra-camera-preview{width:100%;max-height:240px;background:#111;}.lyra-media-extra{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;}.lyra-wave-svg{width:100%;max-width:300px;height:40px;}.lyra-audio-wave audio{max-width:100%;}.lyra-document-preview{width:min(900px,92vw);height:min(720px,85vh);border:1px solid #438f83;border-radius:12px;padding:16px;color:#164e40;background:#fff;}.lyra-document-preview::backdrop{background:#0008;}.lyra-document-preview iframe{width:100%;height:80%;border:0;}.lyra-document-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:80%;overflow:auto;}.lyra-document-preview header strong{overflow-wrap:anywhere;}.message-input-container:has(.lyra-media-draft){flex-wrap:wrap;}
 .theme-dark .lyra-media-draft,.theme-dark .lyra-document-preview{background:#192a2b;color:#e4f5ef;}.theme-dark .lyra-media-draft textarea,.theme-dark .lyra-media-draft select{background:#253d37;color:#e4f5ef;border:1px solid #52776a;}.lyra-media-draft button:focus-visible,.lyra-media-extra button:focus-visible{outline:2px solid #21846b;outline-offset:2px;}.lyra-media-draft label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-<<<<<<< HEAD
 
 /* Reference UI – visual overrides only; shared by both connection modes. */
 .lyra-workspace .sidebar {isolation:isolate;background:linear-gradient(145deg,#003d40,#004e4c 62%,#003638)!important;overflow:visible;padding:28px 18px 16px;}
@@ -2175,5 +2174,36 @@ body { letter-spacing: 0; }
 .lyra-workspace .sidebar .more-button {width:30px;height:30px;display:grid;place-items:center;padding:0;}
 @media(max-height:760px){.lyra-workspace .sidebar{padding-top:16px;padding-bottom:10px;}.lyra-workspace .sidebar .brand{margin-bottom:18px;}.lyra-workspace .sidebar-nav{gap:3px;}.lyra-workspace .sidebar .nav-item{height:44px;min-height:44px;}}
 @media(max-width:1050px){.lyra-workspace .sidebar{padding-inline:5px;align-items:center;}.lyra-workspace .sidebar .brand{width:100%;}.lyra-workspace .sidebar .brand span,.lyra-workspace .sidebar .nav-item > span:first-of-type,.lyra-workspace .sidebar .profile-copy{display:none!important;}.lyra-workspace .sidebar .nav-item{justify-content:center;padding:0;gap:0;}.lyra-workspace .sidebar .user-profile{justify-content:center;padding:5px 0;}.lyra-workspace .sidebar .profile-avatar{width:38px;height:38px;flex-basis:38px;}.lyra-workspace .sidebar .nav-unread-badge{position:absolute;top:2px;right:2px;}}
-=======
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
+.lyra-link-card{display:block;padding:10px;border:1px solid #8abdb0;border-radius:10px;overflow-wrap:anywhere;color:inherit;margin-top:5px;font-size:13px}.lyra-typing-note{padding:6px 18px;color:var(--text-secondary,#64827a);font-size:12px}.lyra-sticker{font-size:48px;line-height:1.3}
+
+/* Message detail: unified floating action pill and integrated delivery footer. */
+.lyra-workspace .message-row .lyra-message-actions {display:flex;align-items:center;gap:0;padding:3px 5px;border-radius:24px;background:#fff;border:1px solid #e4eeeb;box-shadow:0 5px 18px #123f3512;color:#285e54;width:max-content;max-width:100%;}
+.lyra-workspace .lyra-message-actions>button,.lyra-workspace .lyra-react-anchor>button,.lyra-workspace .lyra-more-anchor>button {display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:50%;background:transparent;color:inherit;box-shadow:none;font-size:17px;cursor:pointer;padding:0;}
+.lyra-workspace .lyra-message-actions button:hover {background:#e7f5f0;}
+.lyra-workspace .lyra-message-actions button:disabled {opacity:.35;cursor:not-allowed;}
+.lyra-more-anchor {position:relative;}
+.lyra-message-more {position:absolute;top:calc(100% + 5px);right:0;z-index:12;min-width:145px;padding:5px;border:1px solid #dce9e4;border-radius:12px;background:#fff;box-shadow:0 8px 24px #123f3520;}
+.lyra-message-more button {display:flex;align-items:center;gap:9px;width:100%;padding:9px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;font:inherit;font-size:13px;cursor:pointer;}
+.lyra-workspace .message-row .message-bubble.has-visual-media {padding:7px;border:1px solid #dcece6;border-radius:17px;box-shadow:0 5px 18px #164c3b0a;}
+.lyra-workspace:not(.theme-dark) .message-row.sent .message-bubble.has-visual-media {background:#eff8f4;}
+.lyra-workspace .message-bubble.has-visual-media .lyra-visual-media img {border-radius:12px;object-fit:contain;}
+.lyra-workspace .message-bubble .lyra-message-status {display:flex;justify-content:flex-end;align-items:center;gap:5px;font-size:12px;margin:7px 2px 1px;color:#52736c;font-weight:400;}
+.lyra-workspace .message-meta {gap:8px;margin-bottom:7px;}
+.lyra-workspace .message-sender-name {font-weight:650;}
+.lyra-day-divider {width:88%;gap:16px;margin:14px auto 22px;}
+.lyra-day-divider span {padding:7px 14px;background:#e8f1ef;}
+.theme-dark .lyra-day-divider span {background:#28443c;}
+.theme-dark .lyra-message-actions,.theme-dark .lyra-message-more {background:#203b37!important;border-color:#395650!important;color:#d6eee6!important;}
+.theme-dark .lyra-message-actions button:hover {background:#35534c;}
+.theme-dark .message-bubble .lyra-message-status {color:#b3d0c5;}
+/* Use in-flow actions on constrained panes, including when details are open. */
+.lyra-history-content {container-type:inline-size;}
+@media (min-width:1200px) and (hover:hover) {
+  .lyra-workspace .message-row .lyra-message-actions {position:relative;inset:auto;opacity:1;margin-top:5px;}
+  @container (min-width:850px) {
+    .lyra-workspace .message-row.sent .lyra-message-actions {position:absolute;right:calc(100% + 8px);left:auto;top:7px;opacity:0;margin:0;z-index:5;}
+    .lyra-workspace .message-row.received .lyra-message-actions {position:absolute;left:calc(100% + 8px);right:auto;top:7px;opacity:0;margin:0;z-index:5;}
+    .lyra-workspace .message-row:hover .lyra-message-actions,.lyra-workspace .message-row:focus-within .lyra-message-actions {opacity:1;}
+    .lyra-workspace .message-row:has(.message-bubble:not(.has-media)) .lyra-message-actions {position:relative;inset:auto;opacity:1;margin-top:5px;}
+  }
+}

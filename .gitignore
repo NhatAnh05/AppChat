@@ -32,9 +32,6 @@ server/uploads/
 
 # Isolated local media sandbox (never commit or deploy test files)
 server/uploads-local/
-<<<<<<< HEAD
 
 # Local Demo SQLite runtime
 server/lyra-demo.sqlite*
-=======
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9

@@ -10,10 +10,10 @@ import { addMessage, setMessageStatus, replaceMessage, fetchPeopleChatHistory, f
 import { peopleChatService, UnconfirmedSendError } from "../services/peopleChatService";
 import { sendRoomMessage } from "../services/roomChatService.ts";
 import { roomNameFromChatId } from "../services/roomChatProtocol.ts";
-import { MAX_MEDIA_ATTACHMENTS } from "../services/mediaMessages.ts";
+import { MAX_MEDIA_ATTACHMENTS, makeMediaMessage } from "../services/mediaMessages.ts";
 import { uploadMedia } from "../services/mediaUpload";
 import { type LyraMediaKind } from "../services/mediaMessage";
-import { makeReply, type ReplyReference } from "../services/messageInteractions";
+import { makeControl, makeReply, type ReplyReference } from "../services/messageInteractions";
 import type { AppDispatch, RootState } from "../store/store";
 import { hasLinkedServerHistory } from "../services/chatHistoryReconciliation.ts";
 import { useVoiceRecorder } from "../services/useVoiceRecorder.ts";
@@ -151,6 +151,8 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
     } finally { sendBusyRef.current=false; setSending(false); }
   };
 
+  const lastTyping=useRef(0);
+  const notifyTyping=()=>{if(isGroup||sendBusyRef.current||Date.now()-lastTyping.current<5000)return;lastTyping.current=Date.now();void peopleChatService.sendMessage(currentUserId,chatId,makeControl('typing',''),messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});};
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (mediaDraft || cameraOpen || sendBusyRef.current || voice.phase!=="idle" || voice.file) return;
@@ -274,7 +276,7 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
           </button>
           {emojiOpen && (
               <div className="emoji-picker" role="group" aria-label="Biểu tượng cảm xúc">
-                <div className="emoji-picker-title">Chọn emoji</div>
+                <div className="emoji-picker-title">Sticker</div><div className="emoji-picker-grid">{['🐱','🐶','🐻','🐰','💖','🎉'].map(sticker=><button key={sticker} type="button" className="emoji-choice" onClick={()=>{setEmojiOpen(false);void sendContent(makeMediaMessage([{kind:'sticker',sticker}])).catch(e=>setInputError(String(e)));}}>{sticker}</button>)}</div><div className="emoji-picker-title">Chọn emoji</div>
                 <div className="emoji-picker-grid">
                   {emojis.map((emoji) => (
                       <button key={emoji} type="button" className="emoji-choice" title={emoji} onClick={() => insertEmoji(emoji)}>{emoji}</button>
@@ -289,7 +291,7 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
             type="text"
             placeholder={"Nhập tin nhắn..."}
             value={content}
-            onChange={(event) => setContent(event.target.value)}
+            onChange={(event) => {setContent(event.target.value);if(event.target.value.trim())notifyTyping();}}
             onPaste={pasteMedia}
             aria-label={"Nội dung tin nhắn"}
         />
@@ -297,11 +299,7 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
           <i className="bi bi-mic" aria-hidden="true" />
         </button>
         <button className="send-button" type="submit" disabled={Boolean(mediaDraft)||cameraOpen||!content.trim() || uploading || sending || voice.phase!=="idle" || Boolean(voice.file)}>
-<<<<<<< HEAD
           <i className="bi bi-send" aria-hidden="true" /> {uploading ? "Đang tải..." : sending ? "Đang gửi..." : "Gửi"}
-=======
-          {uploading ? "Đang tải..." : sending ? "Đang gửi..." : "Gửi"}
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
         </button>
       </form>
   );

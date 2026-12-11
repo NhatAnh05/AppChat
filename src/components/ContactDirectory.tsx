@@ -12,11 +12,7 @@ function normalize(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("vi");
 }
 
-<<<<<<< HEAD
 function DirectoryRows({ entries, isGroup, onOpenGroup, onOpenFriend, onCreateRoom, emptyDefault }: { onOpenFriend?: (entry: ContactEntry) => void; onCreateRoom?: () => void; emptyDefault: boolean; entries: ContactEntry[]; isGroup: boolean; onOpenGroup?: (entry: ContactEntry) => void }) {
-=======
-function DirectoryRows({ entries, isGroup, onOpenGroup }: { entries: ContactEntry[]; isGroup: boolean; onOpenGroup?: (entry: ContactEntry) => void }) {
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
   if (entries.length === 0) {
     return <div className="directory-empty"><span className="directory-empty-art"><i className={`bi bi-${isGroup ? "people-fill" : "person-lines-fill"}`} /></span><h2>{emptyDefault ? (isGroup ? "Chưa có nhóm nào" : "Chưa có bạn bè") : "Không tìm thấy kết quả phù hợp"}</h2><p>{emptyDefault && isGroup ? "Tạo nhóm để trò chuyện, chia sẻ và kết nối với nhiều người cùng lúc." : "Thử thay đổi bộ lọc hoặc từ khóa tìm kiếm."}</p>{emptyDefault && isGroup && <button className="directory-primary" onClick={onCreateRoom}><i className="bi bi-plus-circle"/> Tạo nhóm ngay</button>}</div>;
   }
@@ -78,11 +74,7 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
         .filter((entry) => normalize(entry.name).includes(normalizedQuery))
         .filter(entry => filter === "all" || (filter === "online" && entry.online === true) || (filter === "offline" && entry.online === false) || (filter === "owner" && role(entry) === "owner") || (filter === "joined" && role(entry) === "non_owner"))
         .sort((a, b) => a.name.localeCompare(b.name, "vi", { sensitivity: "base" }) * (ascending ? 1 : -1));
-<<<<<<< HEAD
   }, [ascending, query, entries, filter, history, currentUserId]);
-=======
-  }, [ascending, query, entries]);
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
 
   const isFriends = activeTab === "friends";
   const title = isFriends ? "Danh sách bạn bè" : "Danh sách nhóm";

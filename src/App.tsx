@@ -1,10 +1,9 @@
-<<<<<<< HEAD
+import { peopleChatService } from "./services/peopleChatService";
+import { makeControl } from "./services/messageInteractions";
 import { FavoriteDirectory } from "./components/FavoriteDirectory";
 import { FolderDirectory } from "./components/FolderDirectory";
 import { groupOwnership } from "./services/groupManagement";
 import { CallDirectory } from "./components/CallDirectory";
-=======
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
 import { currentSessionSignal, isCurrentSession, assertCurrentSession } from './services/sessionScope.ts';
 import { parseChatTime, formatChatTime } from "./utils/chatTime";
 import {useCallback, useEffect, useMemo, useState, useRef, type FormEvent} from "react";
@@ -41,7 +40,7 @@ import { activityKey, reconnectHistoryPlan } from './services/reconnectHistoryPl
 import { isHistoryUnsupported } from './services/chatHistoryTransport.ts';
 import { decodeChatContent } from "./services/chatContentCodec";
 import { mediaMessagePreview } from "./services/mediaMessage";
-import { parseInteraction, visibleMessageContent } from "./services/messageInteractions";
+import { visibleMessageContent } from "./services/messageInteractions";
 import {userService} from "./services/userService.ts";
 import { parseChatBackup, MAX_CHAT_BACKUP_BYTES } from "./services/chatBackup.ts";
 import { readPreferences, savePreferences, isHidden, type MessagePreferences } from "./services/p4MessageTools.ts";
@@ -250,6 +249,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         dispatch(addMessage(incomingMessage));
         dispatch(recordContactIncoming({id:chatId,at:Date.now()}));
         if(!isUserMessage(incomingMessage)||store.getState().messages.messages.some(row=>row.chatId===chatId&&row.reconciledLiveId===incomingMessage.id))return;
+        if(data.id!==undefined)void peopleChatService.sendMessage(currentUserId,chatId,makeControl("delivered",String(data.id)),store.getState().messages.messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});
         setUnreadLedger(previous=>recordIncomingMessage(previous,incomingMessage,currentUserId,
             selectedForSync.current?.id??null,document.visibilityState==='visible'&&document.hasFocus()));
         notifyIncomingMessage(currentUserId,data.name,`${chatId}:${incomingMessage.id}`);
@@ -429,7 +429,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const presentedChats = useMemo(() => {
         const latestByChat = new Map<string, typeof messages[number]>();
         for (const message of messages) {
-            if (parseInteraction(message.content)?.kind === "reaction" || message.id.startsWith('unverified:backup:') || isHidden(message,messagePreferences)) continue;
+            if (!isUserMessage(message) || message.id.startsWith('unverified:backup:') || isHidden(message,messagePreferences)) continue;
             const key = message.chatId.toLowerCase();
             const previous = latestByChat.get(key);
             if (!previous || parseChatTime(message.orderAt ?? message.createdAt) >=
@@ -459,11 +459,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if(selectedChat?.id===chat.id)setSelectedChat(null);
         setUnreadLedger(previous=>markChatUnread(previous,chat.id));
     };
-<<<<<<< HEAD
     const openConversation = (chat: Chat, keepFavorite = false) => {
-=======
-    const openConversation = (chat: Chat) => {
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
         setPresenceError(null);
         setSelectedChat(chat);
         setNotificationsOpen(false);
@@ -713,11 +709,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 {activeSection === "Cuộc gọi" ? <CallDirectory friends={friends}/> : activeSection === "Yêu thích" ? <FavoriteDirectory chats={presentedChats.filter(c=>pinnedIds.includes(c.id))} selectedId={selectedChat?.id} onSelect={chat=>openConversation(chat,true)} onRemove={id=>{toggleFavorite(id);if(selectedChat?.id===id)setSelectedChat(null);}}/> : <ChatList
                     chats={activeSection === "Nhóm" ? filteredChats.filter(chat => chat.kind === "group") : activeSection === "Yêu thích" ? filteredChats.filter(chat => pinnedIds.includes(chat.id)) : activeSection === "Cuộc gọi" ? [] : filteredChats}
                     selectedId={selectedChat?.id}
-<<<<<<< HEAD
                     onSelect={chat=>openConversation(chat)}
-=======
-                    onSelect={openConversation}
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
                     onMarkUnread={markConversationUnread}
                     query={query}
                     onQueryChange={setQuery}
@@ -747,10 +739,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                                 : <>
 
                                     <ChatWindow key={`${currentUserId}:${currentChat?.id ?? 'empty'}`} chat={currentChat} currentUserId={currentUserId} messagePreferences={messagePreferences} onMessagePreferences={changeMessagePreferences} onMessageSent={refreshUserList}
-<<<<<<< HEAD
                                                 favoriteMode={activeSection === "Yêu thích"} isFavorite={!!currentChat && pinnedIds.includes(currentChat.id)} onToggleFavorite={()=>{if(currentChat){toggleFavorite(currentChat.id);if(activeSection==="Yêu thích")setSelectedChat(null);}}}
-=======
->>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
                                                 presenceError={presenceError} presenceChecking={presenceChecking}
                                                 onCheckPresence={checkSelectedPresence}
                                                 onOpenApiLog={() => {setApiLogs([...apiLogBuffer.current]);setApiLogOpen(true);}}

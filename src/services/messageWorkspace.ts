@@ -12,7 +12,7 @@ export function humanText(message: ChatMessage): string {
 export function isUserMessage(message: ChatMessage): boolean {
   // Một số phản hồi lịch sử thiếu nội dung; không dựng bong bóng chat rỗng.
   // Tin reaction là sự kiện nội bộ, không phải tin nhắn hiển thị riêng.
-  return parseInteraction(message.content)?.kind !== 'reaction'
+  return !['reaction','control'].includes(parseInteraction(message.content)?.kind ?? '')
     && visibleMessageContent(message.content).trim().length > 0;
 }
 

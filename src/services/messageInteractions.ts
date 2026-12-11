@@ -3,7 +3,9 @@
  */
 const PREFIX = "LYRA_INTERACT_V1:";
 export type ReplyReference = { id: string; sender: string; excerpt: string };
+export type ControlKind = "edit" | "recall" | "pin" | "unpin" | "typing" | "delivered" | "seen";
 export type Interaction =
+  | {kind: "control"; action: ControlKind; targetId: string; text?: string}
   | { kind: "reply"; reply: ReplyReference; text: string }
   | { kind: "reaction"; targetId: string; emoji: string; operation?: "add" | "remove" };
 
@@ -21,6 +23,7 @@ export function makeReply(text: string, reply: ReplyReference): string {
 export function makeReaction(targetId: string, emoji: string, operation?: "add" | "remove"): string {
   return pack({kind: "reaction", targetId, emoji, ...(operation ? {operation} : {})});
 }
+export function makeControl(action: ControlKind, targetId: string, text?: string): string { return pack({kind:"control",action,targetId,text}); }
 export function parseInteraction(content: string): Interaction | null {
   if (!content.startsWith(PREFIX) || content.length > 18000) return null;
   try {
@@ -30,6 +33,7 @@ export function parseInteraction(content: string): Interaction | null {
     const parsed: unknown = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(Uint8Array.from(binary, c => c.charCodeAt(0))));
     if (!parsed || typeof parsed !== "object") return null;
     const value = parsed as Record<string, unknown>;
+    if (value.kind === "control" && ["edit","recall","pin","unpin","typing","delivered","seen"].includes(String(value.action)) && typeof value.targetId === "string" && value.targetId.length <= 100 && (value.text === undefined || (typeof value.text === "string" && value.text.length <= 6000))) return {kind:"control",action:value.action as ControlKind,targetId:value.targetId,text:value.text as string|undefined};
     if (value.kind === "reaction" && typeof value.targetId === "string" && value.targetId.length <= 100 &&
         typeof value.emoji === "string" && value.emoji.length <= 12 &&
         (value.operation === undefined || value.operation === "add" || value.operation === "remove"))

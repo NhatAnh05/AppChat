@@ -20,7 +20,7 @@ export function parseChatBackup(input:string,user:string,allowedChats:readonly s
     const recipient=typeof row.recipientId==='string'?row.recipientId:undefined;
     if(group ? (recipient&&!sameChatUser(recipient,chatId.slice(5))) : !(sameChatUser(row.senderId,user)&&(!recipient||sameChatUser(recipient,chatId))||sameChatUser(row.senderId,chatId)&&(!recipient||sameChatUser(recipient,user))))continue;
     // A portable copy is not a trusted reaction, ACK, unread event or membership grant.
-    if(parseInteraction(row.content)?.kind==='reaction')continue;
+    if(['reaction','control'].includes(parseInteraction(row.content)?.kind??''))continue;
     const originalId=row.id.replace(/^(unverified:backup:)+/,'');
     result.push({id:`unverified:backup:${originalId}`,backupOriginalId:originalId,chatId,senderId:row.senderId,
       senderName:typeof row.senderName==='string'?row.senderName.slice(0,128):row.senderId,recipientId:recipient,

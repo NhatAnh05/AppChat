@@ -30,11 +30,13 @@ type MessageItemProps = {
   pinned?: boolean;
   onPin?: ()=>void;
   onHide?: ()=>void;
+  onEdit?:()=>void; onRecall?:()=>void; onRetry?:()=>void; receipt?:string; edited?:boolean; recalled?:boolean;
 };
 
 const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
-export default function MessageItem({ message, currentUserId, reactions = [], currentReactions = [], onReaction, onReply, onJumpReply, bookmarked = false, onBookmark, onForward, selecting = false, selected = false, onSelect, highlighted = false, pinned=false, onPin, onHide }: MessageItemProps) {
+export default function MessageItem({ message, currentUserId, reactions = [], currentReactions = [], onReaction, onReply, onJumpReply, bookmarked = false, onBookmark, onForward, selecting = false, selected = false, onSelect, highlighted = false, pinned=false, onPin, onHide, onEdit, onRecall, onRetry, receipt, edited, recalled }: MessageItemProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [viewerIndex,setViewerIndex]=useState<number|null>(null);
   const interaction = parseInteraction(message.content);
   const reply = interaction?.kind === "reply" ? interaction.reply : null;
@@ -46,7 +48,8 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
   const senderName = message.senderName ?? message.senderId;
   const senderInitials = senderName.trim().slice(0, 2).toUpperCase();
   const stableId = !/^(local|ack|live|unverified):/.test(message.id);
-  const status=sendStatusLabel(message);
+  const status=receipt??sendStatusLabel(message);
+  const preview= !media&&!recalled ? displayContent.match(/https?:\/\/[^\s<>]+/i)?.[0]:undefined;
   const recipient = message.recipientName ? ` đến ${message.recipientName}` : "";
 
   return (
@@ -56,7 +59,7 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
       <div className="message-content-wrap">
         <div className="message-meta" title={`Từ ${senderName}${recipient}`}>
           <strong className="message-sender-name">{senderName}</strong>
-          <span aria-hidden="true">-</span>
+          <span aria-hidden="true">·</span>
           <time className="message-time">{formatChatTime(message.createdAt, true)}</time>
         </div>
         <div className="message-body">
@@ -65,7 +68,7 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
           {reply && <button type="button" className="lyra-replied-preview" title="Đi đến tin nhắn gốc" onClick={() => onJumpReply?.(reply.id)}>
             <strong>↪ {reply.sender}</strong><span>{reply.excerpt}</span>
           </button>}
-          {pinned&&<small className="message-time"><i className="bi bi-pin-angle-fill"/> Đã ghim ở phía bạn</small>}
+          {pinned&&<small className="message-time"><i className="bi bi-pin-angle-fill"/> Đã ghim</small>}
           <div className="lyra-bubble-anchor">
           <div className={`message-bubble${media ? " has-media" : ""}${media && media.items.length > 1 ? " has-album" : ""}${media && media.items.length === 1 && ['image','gif','video'].includes(media.items[0].kind) ? " has-visual-media" : ""}`}>
             {media ? <div className={media.items.length > 1 ? "lyra-media-album" : "lyra-media-single"}>
@@ -77,24 +80,37 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
               {media.items.length>1&&<AlbumDownload items={media.items.flatMap(item=>item.kind!=='sticker'&&item.url?[{kind:item.kind,url:item.url,name:item.name||'Tệp đính kèm',size:item.size}]:[])}/>}
               {media.caption && <p className="message-content">{media.caption}</p>}
             </div> : invite ? <div className="lyra-room-invite-message"><strong>Lời mời tham gia nhóm</strong><span>{invite.name}</span><Link to={makeRoomInvitePath(invite.name)}>Xem lời mời / Tham gia</Link><small>Mã mời: {invite.code}</small></div> : <p className="message-content">{displayContent}</p>}
+          {isSent && status && <small role="status" className="message-time lyra-message-status" title={receipt?"Xác nhận từ client LyraChat bên nhận":"Trạng thái gửi tới máy chủ"}><i className={`bi ${status.startsWith("Có trong lịch sử")?"bi-database":status.includes("thất bại")?"bi-exclamation-circle":status.includes("gửi…")?"bi-clock":"bi-check2"}`} aria-hidden="true"/> {status}</small>}
           </div>
-          <div className="lyra-message-actions">
-            <button type="button" disabled={!stableId} onClick={onReply} title="Trả lời tin nhắn" aria-label="Trả lời tin nhắn"><i className="bi bi-reply" /></button>
-            <button type="button" onClick={onBookmark} title={bookmarked ? "Bỏ lưu tin nhắn" : "Lưu tin nhắn"} aria-label={bookmarked ? "Bỏ lưu tin nhắn" : "Lưu tin nhắn"}><i className={`bi bi-${bookmarked ? "bookmark-fill" : "bookmark"}`} /></button>
-            <button type="button" disabled={message.id.startsWith('unverified:backup:')||message.sendStatus==='pending'||message.sendStatus==='unconfirmed'||message.sendStatus==='failed'} onClick={onForward} title="Chuyển tiếp tin nhắn" aria-label="Chuyển tiếp tin nhắn"><i className="bi bi-forward" /></button>
-            {onPin&&<button type="button" title={pinned?"Bỏ ghim ở phía bạn":"Ghim ở phía bạn"} aria-label={pinned?"Bỏ ghim ở phía bạn":"Ghim ở phía bạn"} onClick={onPin}><i className={`bi bi-pin-angle${pinned?"-fill":""}`}/></button>}
-            {onHide&&<button type="button" title="Ẩn ở phía bạn" aria-label="Ẩn ở phía bạn" onClick={onHide}><i className="bi bi-trash"/></button>}
+          {edited&&!recalled&&<small className="message-time">Đã chỉnh sửa</small>}
+          {preview&&<a className="lyra-link-card" href={preview} target="_blank" rel="noopener noreferrer"> <i className="bi bi-link-45deg"/> {preview}</a>}
+          <div className="lyra-message-actions" role="group" aria-label="Thao tác tin nhắn" onKeyDown={e=>{if(e.key==='Escape'){setMoreOpen(false);setPickerOpen(false);}}}>
             <div className="lyra-react-anchor">
-              <button type="button" disabled={!stableId} onClick={() => setPickerOpen(v => !v)} title="Thả cảm xúc" aria-label="Thả cảm xúc"><i className="bi bi-emoji-smile" /></button>
+              <button type="button" disabled={!stableId} onClick={() => { setMoreOpen(false); setPickerOpen(v => !v); }} title="Thả cảm xúc" aria-label="Thả cảm xúc"><i className="bi bi-emoji-smile" /></button>
               {pickerOpen && <div className="lyra-react-picker" role="group" aria-label="Chọn cảm xúc">
                 {REACTIONS.map(emoji => <button key={emoji} type="button" className={currentReactions.includes(emoji) ? "is-active" : ""} title={currentReactions.includes(emoji) ? "Gỡ cảm xúc" : `Thêm ${emoji}`}
-                  onClick={() => { onReaction?.(emoji); }}>{emoji}</button>)}
+                  onClick={() => { onReaction?.(emoji); setPickerOpen(false); }}>{emoji}</button>)}
+              </div>}
+  
+            <button type="button" disabled={!stableId} onClick={onReply} title="Trả lời tin nhắn" aria-label="Trả lời tin nhắn"><i className="bi bi-reply" /></button>
+            <button type="button" disabled={message.id.startsWith('unverified:backup:')||message.sendStatus==='pending'||message.sendStatus==='unconfirmed'||message.sendStatus==='failed'} onClick={onForward} title="Chuyển tiếp tin nhắn" aria-label="Chuyển tiếp tin nhắn"><i className="bi bi-forward" /></button>
+            {onPin&&<button type="button" title={pinned?"Bỏ ghim ở phía bạn":"Ghim ở phía bạn"} aria-label={pinned?"Bỏ ghim ở phía bạn":"Ghim ở phía bạn"} onClick={onPin}><i className={`bi bi-pin-angle${pinned?"-fill":""}`}/></button>}
+            <button type="button" onClick={onBookmark} title={bookmarked ? "Bỏ lưu tin nhắn" : "Lưu tin nhắn"} aria-label={bookmarked ? "Bỏ lưu tin nhắn" : "Lưu tin nhắn"}><i className={`bi bi-${bookmarked ? "bookmark-fill" : "bookmark"}`} /></button>
+            {onHide&&<button type="button" title="Ẩn ở phía bạn" aria-label="Ẩn ở phía bạn" onClick={onHide}><i className="bi bi-trash"/></button>}
+            <div className="lyra-more-anchor">
+              <button type="button" title="Thao tác khác" aria-label="Thao tác khác" aria-expanded={moreOpen} onClick={()=>{setPickerOpen(false);setMoreOpen(v=>!v);}}><i className="bi bi-three-dots"/></button>
+              {moreOpen && <div className="lyra-message-more" onClick={()=>setMoreOpen(false)}>
+                {onEdit&&<button type="button" onClick={onEdit}><i className="bi bi-pencil"/> Chỉnh sửa</button>}
+                {onRecall&&<button type="button" onClick={onRecall}><i className="bi bi-arrow-counterclockwise"/> Thu hồi</button>}
+                {onRetry&&<button type="button" onClick={onRetry}><i className="bi bi-arrow-repeat"/> Gửi lại</button>}
+                <button type="button" onClick={()=>{void navigator.clipboard.writeText(displayContent).catch(()=>window.alert('Không thể sao chép tin nhắn.'));}}><i className="bi bi-copy"/> Sao chép</button>
               </div>}
             </div>
           </div>
           </div>
+          </div>
           {message.id.startsWith("unverified:backup:") && <small className="message-time">Bản sao cục bộ · chưa xác minh</small>}
-          {isSent && status && <small role="status" className="message-time lyra-message-status" title="Không phải xác nhận người nhận đã nhận hoặc đã xem.">{status}</small>}
+
           {reactions.length > 0 && <div className="lyra-message-reactions">{Array.from(new Set(reactions)).map(emoji => <button key={emoji} type="button" className={currentReactions.includes(emoji) ? "mine" : ""}
             title="Bấm để thả hoặc gỡ cảm xúc" onClick={() => onReaction?.(emoji)}>{emoji}<small>{reactions.filter(e => e === emoji).length}</small></button>)}</div>}
           </div>
