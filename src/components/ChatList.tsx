@@ -23,9 +23,13 @@ type SearchResult = {
   error: string;
 };
 
+<<<<<<< HEAD
 export function ChatList({chats, selectedId, onSelect, onMarkUnread, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false, groupRole}: ChatListProps) {
   const [groupFilter,setGroupFilter]=useState("all");
   const [groupSort,setGroupSort]=useState(false);
+=======
+export function ChatList({chats, selectedId, onSelect, onMarkUnread, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false}: ChatListProps) {
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
   const [filter, setFilter] = useState<"all" | "people" | "group" | "unread">("all");
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null);
   const [checkingKeyword, setCheckingKeyword] = useState("");
@@ -34,8 +38,13 @@ export function ChatList({chats, selectedId, onSelect, onMarkUnread, query, onQu
   // Các cuộc trò chuyện hiện có
   const filteredChats = useMemo(() =>
           chats.filter((chat) =>
+<<<<<<< HEAD
               (groupMode ? chat.kind === 'group' && (groupFilter === 'all' || groupRole?.(chat) === groupFilter) : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount||chat.manuallyUnread) : (chat.kind ?? "people") === filter)) && [chat.name,chat.displayName??chat.name].some(name=>name.toLowerCase().includes(keyword.toLowerCase()))
           ).sort((a,b)=>groupMode && groupSort ? a.name.localeCompare(b.name,"vi") : 0), [chats, keyword, filter, groupMode, groupFilter, groupRole, groupSort]
+=======
+              (groupMode ? chat.kind === 'group' : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount||chat.manuallyUnread) : (chat.kind ?? "people") === filter)) && [chat.name,chat.displayName??chat.name].some(name=>name.toLowerCase().includes(keyword.toLowerCase()))
+          ), [chats, keyword, filter, groupMode]
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
   );
 
   // Kiểm tra username có tồn tại trong danh sách chat hay chưa.

@@ -2,7 +2,11 @@ import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '..
 import { resolveLocalMediaUrl, mediaMessagePreview } from "../services/mediaMessage.ts";
 import { historyDisplayMessages } from "../services/chatHistoryReconciliation.ts";
 import { parseChatTime } from "../utils/chatTime";
+<<<<<<< HEAD
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+=======
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
 import { useDispatch, useSelector } from "react-redux";
 import { createPortal } from "react-dom";
 import { fetchPeopleChatHistory, fetchRoomChatHistory, addMessage } from "../features/messages/messagesSlice";
@@ -34,7 +38,11 @@ type ViewMode = 'all' | 'saved' | 'media' | 'pinned';
 type MediaFilter = 'all' | 'image' | 'video' | 'file' | 'audio';
 type ForwardTarget = {id: string; name: string; kind: 'people' | 'group'};
 
+<<<<<<< HEAD
 export default function MessageList({ chatId, currentUserId, username, messagePreferences, onMessagePreferences, isPeopleChat, onReply, requestedView, toolsOpen = false, onCloseTools }: MessageListProps) {
+=======
+export default function MessageList({ chatId, currentUserId, username, messagePreferences, onMessagePreferences, isPeopleChat, onReply, toolsOpen = false, onCloseTools }: MessageListProps) {
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
   const dispatch = useDispatch<AppDispatch>();
   const [workspaceSession] = useState(currentSessionSignal);
   const [pending, setPending] = useState<ReactionEvent[]>([]);
@@ -300,12 +308,16 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
         </article>;})}
       </div> : <>
         {shownMessages.length===0 && firstPageLoaded && !history?.loading && !history?.error && <p className="empty-messages">{searching?'Không tìm thấy tin nhắn phù hợp.':view==='saved'?'Chưa có tin nhắn đã lưu trong phần lịch sử đang tải.':view==='pinned'?'Chưa có tin ghim trong lịch sử đã tải.':'Không có tin nhắn hiển thị.'}</p>}
+<<<<<<< HEAD
         {shownMessages.map((message,index) => {
           const dayLabel=(value:string)=>{const stamp=parseChatTime(value);return Number.isFinite(stamp)?new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',day:'numeric',month:'long',year:'numeric'}).format(stamp):'';};
           const day=dayLabel(message.createdAt);
           return <Fragment key={`${message.chatId}-${message.id}`}>
           {day && (index===0 || day!==dayLabel(shownMessages[index-1].createdAt)) && <div className="lyra-day-divider"><span>{day===dayLabel(new Date().toISOString())?'Hôm nay, ':''}{day}</span></div>}
           <MessageItem
+=======
+        {shownMessages.map(message => <MessageItem key={`${message.chatId}-${message.id}`}
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
           message={message} currentUserId={currentUserId}
           reactions={Array.from(reactions.get(message.id)?.values()??[]).flatMap(set=>[...set])}
           currentReactions={[...(reactions.get(message.id)?.get(currentUserId.toLowerCase())??new Set<string>())]}
@@ -319,7 +331,11 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
           pinned={isPinned(message,messagePreferences)}
           onPin={stableMessage(message)?()=>changePreference(message,'pin'):undefined}
           onHide={stableMessage(message)?()=>{if(window.confirm('Ẩn tin này trên trình duyệt của bạn? Người khác vẫn thấy tin.'))changePreference(message,'hide');}:undefined}
+<<<<<<< HEAD
         /></Fragment>;})}
+=======
+        />)}
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
       </>}
       </div>
       </div>

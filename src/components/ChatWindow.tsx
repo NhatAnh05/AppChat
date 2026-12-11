@@ -40,7 +40,11 @@ type ChatWindowProps = {
     onOpenSettings?: () => void
 }
 
+<<<<<<< HEAD
 export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggleFavorite,chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings, onBack}: ChatWindowProps) {
+=======
+export default function ChatWindow({chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings}: ChatWindowProps) {
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
     const dispatch = useDispatch<AppDispatch>()
     const store = useStore<RootState>()
     const friends = useSelector((state:RootState)=>state.contacts.friends);
@@ -51,7 +55,10 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
     const [inviteBusy,setInviteBusy]=useState(false);
     const inviteLock=useRef(false);
     const [session] = useState(currentSessionSignal)
+<<<<<<< HEAD
     const [favoriteView,setFavoriteView]=useState<'all'|'media'>('all');
+=======
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
     const [detailOpen, setDetailOpen] = useState(false)
     const [groupTab,setGroupTab]=useState<'members'|'invite'|'settings'>('members')
     const [toolsOpen, setToolsOpen] = useState(false)
@@ -204,12 +211,18 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                 </div>
 
                 <div className="chat-header-info">
+<<<<<<< HEAD
                     <h2>{chat.displayName??chat.name} {favoriteMode && <i className="bi bi-star-fill favorite-gold"/>}</h2>
                     <span className={chat.kind!=='group' && chat.online===true ? "lyra-presence-online" : undefined}>{chat.kind === 'group' ? rosterLabel : chat.online === true ? 'Đang hoạt động' : chat.online === false ? 'Máy chủ báo ngoại tuyến' : 'Chưa rõ trạng thái'}</span>
+=======
+                    <h2>{chat.displayName??chat.name}</h2>
+                    <span>{chat.kind === 'group' ? rosterLabel : chat.online === true ? 'Đang hoạt động' : chat.online === false ? 'Máy chủ báo ngoại tuyến' : 'Chưa rõ trạng thái'}</span>
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
                     {chat.kind === 'people' && chat.recentIncomingAt !== undefined && chat.online !== true && <small title="Đã nhận tin realtime gần đây; không thay thế kết quả API online">Vừa nhận tin · trạng thái có thể khác thực tế</small>}
                     {chat.kind === 'people' && presenceError && <small role="status" title={presenceError} style={{color:'#b45309',fontSize:'11px'}}>Không kiểm tra được: {presenceError}</small>}
                 </div>
                 <div className="chat-header-actions">
+<<<<<<< HEAD
                     {chat.kind!=='group' && <><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => setCallMode("voice")}><i className="bi bi-telephone" /></button>
                     <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" onClick={() => setCallMode("video")}><i className="bi bi-camera-video" /></button>
                     </>}
@@ -224,6 +237,17 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                     <button type="button" className="chat-circle-btn lyra-bell-button" title="Thông báo" aria-label={`Thông báo${unreadCount ? `: ${unreadCount} tin chưa đọc` : ""}`} onClick={onOpenNotifications}><i className="bi bi-bell" />{unreadCount > 0 && <span className="lyra-bell-dot"/>} Thông báo</button>
                       </div>
                     </details>
+=======
+                    {onOpenApiLog && <button type="button" className="chat-circle-btn" title="Nhật ký API" aria-label="Nhật ký API" onClick={onOpenApiLog}><i className="bi bi-file-earmark-text" /></button>}
+                    {chat.kind === 'people' && onCheckPresence && <button type="button" className="chat-circle-btn" title="Cập nhật trạng thái hoạt động" aria-label="Cập nhật trạng thái hoạt động" disabled={presenceChecking} onClick={() => void onCheckPresence(chat.id)}><i className="bi bi-arrow-clockwise" /></button>}
+                    <button type="button" className="chat-circle-btn lyra-bell-button" title="Thông báo" aria-label={`Thông báo${unreadCount ? `: ${unreadCount} tin chưa đọc` : ""}`} onClick={onOpenNotifications}><i className="bi bi-bell" />{unreadCount > 0 && <span className="lyra-bell-dot"/>}</button>
+                    <button type="button" className="chat-tools-trigger" title="Tìm kiếm và công cụ tin nhắn" aria-label="Tìm kiếm và công cụ tin nhắn" aria-expanded={toolsOpen} onClick={() => setToolsOpen(old => !old)}><i className="bi bi-search" /></button>
+                    {chat.kind!=='group' && <><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => setCallMode("voice")}><i className="bi bi-telephone" /></button>
+                    <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" onClick={() => setCallMode("video")}><i className="bi bi-camera-video" /></button>
+                    </>}
+                    {chat.kind!=='group' && <button type="button" className="chat-circle-btn" title="Thông tin" aria-label="Thông tin" onClick={() => { void openDetails(); }}><i className="bi bi-info-circle" /></button>}
+                    <button type="button" className="chat-profile-btn" onClick={() => { void openDetails(); }}><i className="bi bi-person-circle" /> <span>{chat.kind === "group" ? "Thông tin nhóm" : "Xem trang cá nhân"}</span></button>
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
                 </div>
             </header>
 

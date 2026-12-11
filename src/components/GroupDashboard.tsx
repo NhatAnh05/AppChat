@@ -82,11 +82,38 @@ export function GroupDashboard({
   return (
     <section className="lyra-group-dashboard" aria-label="Quản lý nhóm trò chuyện">
       <header className="lyra-groups-heading">
+<<<<<<< HEAD
         <div className="lyra-section-heading"><i className="bi bi-people"/><div><h1>Quản lý nhóm</h1><p>Tạo nhóm mới, tham gia nhóm hoặc quản lý các nhóm của bạn.</p></div></div>
         <div className="lyra-section-actions"><button className="directory-primary" onClick={onCreate}><i className="bi bi-plus-lg"/> Tạo nhóm</button><button className="directory-filter" onClick={onJoin}>Tham gia</button></div>
       </header>
 
       <div className="lyra-groups-list-header" hidden={!groups.length}>
+=======
+        <div>
+          <span className="lyra-groups-kicker"><i className="bi bi-people-fill" /> KHÔNG GIAN NHÓM</span>
+          <h1>Quản lý nhóm trò chuyện</h1>
+          <p>Tạo nhóm mới, tham gia bằng mã, link hoặc tên phòng và quản lý các nhóm bạn đang tham gia.</p>
+        </div>
+        <span className="lyra-group-count">{groups.length} nhóm</span>
+      </header>
+
+      <div className="lyra-groups-action-grid">
+        <button type="button" className="lyra-group-feature-card" onClick={onCreate}>
+          <span className="lyra-group-feature-icon"><i className="bi bi-plus-lg" /></span>
+          <strong>Tạo nhóm mới</strong>
+          <span>Đặt tên phòng và chờ máy chủ xác nhận CREATE_ROOM.</span>
+          <span className="lyra-group-feature-cta">Tạo nhóm <i className="bi bi-arrow-right" /></span>
+        </button>
+        <button type="button" className="lyra-group-feature-card join" onClick={onJoin}>
+          <span className="lyra-group-feature-icon"><i className="bi bi-box-arrow-in-right" /></span>
+          <strong>Tham gia nhóm</strong>
+          <span>Dán mã, link hoặc tên phòng được thành viên chia sẻ.</span>
+          <span className="lyra-group-feature-cta">Tham gia <i className="bi bi-arrow-right" /></span>
+        </button>
+      </div>
+
+      <div className="lyra-groups-list-header">
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
         <div>
           <h2>Nhóm của tôi</h2>
           <p>Chỉ hiển thị nhóm đã xác nhận qua máy chủ.</p>

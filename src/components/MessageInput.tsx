@@ -297,7 +297,11 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
           <i className="bi bi-mic" aria-hidden="true" />
         </button>
         <button className="send-button" type="submit" disabled={Boolean(mediaDraft)||cameraOpen||!content.trim() || uploading || sending || voice.phase!=="idle" || Boolean(voice.file)}>
+<<<<<<< HEAD
           <i className="bi bi-send" aria-hidden="true" /> {uploading ? "Đang tải..." : sending ? "Đang gửi..." : "Gửi"}
+=======
+          {uploading ? "Đang tải..." : sending ? "Đang gửi..." : "Gửi"}
+>>>>>>> 2ca783bf427cf3acdb29feb7fcbebb4fd19db3a9
         </button>
       </form>
   );
