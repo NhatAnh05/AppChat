@@ -1,10 +1,18 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { ChatMessage } from "../../types/chat";
-import { peopleChatService } from "../../services/peopleChatService";
-import { parseChatTime } from "../../utils/chatTime";
-import { getRoomHistory } from "../../services/roomChatService.ts";
+import { peopleChatService } from "../../services/peopleChatService.ts";
+import { mergeChatBackup } from "../../services/chatBackup.ts";
+import { mergeChatHistory } from "../../services/chatHistoryReconciliation.ts";
+import type { CreatedRoomMember } from "../../services/createRoomProtocol.ts";
+import { getRoomHistory, RoomHistoryReadError } from "../../services/roomChatService.ts";
 
 type ConversationHistoryState = {
+  requestId?: string;
+  requestedPage?: number;
+  roomMembers?: CreatedRoomMember[];
+  roomOwner?: string;
+  roomReportedOwner?: string;
+  roomMembersError?: string;
   loading: boolean;
   error: string | null;
   loadedPages: number[];
@@ -16,19 +24,20 @@ interface MessagesState {
   historyByChat: Record<string, ConversationHistoryState>;
 }
 
+type HistoryRejection = {message:string;roomMembers?:CreatedRoomMember[]};
 type FetchHistoryArgs = { username: string; chatId: string; page?: number; force?: boolean };
-type FetchHistoryResult = { chatId: string; page: number; messages: ChatMessage[] };
+type FetchHistoryResult = { chatId: string; page: number; messages: ChatMessage[]; roomMembers?: CreatedRoomMember[]; roomMembersError?: string; roomOwner?: string; roomReportedOwner?: string };
 
 export const fetchPeopleChatHistory = createAsyncThunk<
     FetchHistoryResult,
     FetchHistoryArgs,
-    { rejectValue: string }
->("messages/fetchPeopleChatHistory", async ({ username, chatId, page = 1 }, { rejectWithValue }) => {
+    { rejectValue: HistoryRejection }
+>("messages/fetchPeopleChatHistory", async ({ username, chatId, page = 1 }, { rejectWithValue, signal }) => {
   try {
-    const messages = await peopleChatService.getHistory(username, page);
+    const messages = await peopleChatService.getHistory(username, page, signal);
     return { chatId, page, messages };
   } catch (error) {
-    return rejectWithValue(error instanceof Error ? error.message : "Không thể tải lịch sử tin nhắn.");
+    return rejectWithValue({message:error instanceof Error ? error.message : "Không thể tải lịch sử tin nhắn."});
   }
 }, {
   condition: ({ chatId, page = 1, force = false }, { getState }) => {
@@ -39,13 +48,14 @@ export const fetchPeopleChatHistory = createAsyncThunk<
 });
 
 export const fetchRoomChatHistory = createAsyncThunk<
-    FetchHistoryResult, FetchHistoryArgs, {rejectValue:string}
->('messages/fetchRoomChatHistory', async ({username,chatId,page=1},{rejectWithValue})=>{
-  try { const result = await getRoomHistory(username,page); return {chatId,page,messages:result.messages}; }
-  catch(error){return rejectWithValue(error instanceof Error?error.message:'Không tải được lịch sử nhóm.');}
+    FetchHistoryResult, FetchHistoryArgs, {rejectValue:HistoryRejection}
+>('messages/fetchRoomChatHistory', async ({username,chatId,page=1},{rejectWithValue,signal})=>{
+  try { const result = await getRoomHistory(username,page,{signal,fallbackOnMalformed:false,fallbackOnTimeout:false}); return {chatId,page,messages:result.messages,roomMembers:result.room.user,roomMembersError:result.membersError,roomOwner:result.room.owner,roomReportedOwner:result.room.reportedOwner}; }
+  catch(error){return rejectWithValue({message:error instanceof Error?error.message:'Không tải được lịch sử nhóm.',...(error instanceof RoomHistoryReadError && error.members!==undefined?{roomMembers:error.members}:{})});}
 },{
-  condition:({chatId,page=1,force=false},{getState})=>{
-    const state=getState() as {messages:MessagesState};
+  condition:({chatId,username,page=1,force=false},{getState})=>{
+    const state=getState() as {messages:MessagesState;contacts:{groups:{id:string}[]}};
+    if(!chatId.startsWith('room:') || username.trim().toLowerCase()!==chatId.slice(5).trim().toLowerCase() || !state.contacts.groups.some(group=>group.id.trim().toLowerCase()===chatId.slice(5).trim().toLowerCase()))return false;
     const history=state.messages.historyByChat[chatId];
     return !history?.loading && (force||!history?.loadedPages.includes(page));
   }
@@ -60,17 +70,35 @@ const messagesSlice = createSlice({
   name: "messages",
   initialState,
   reducers: {
+    resetMessages: () => initialState,
+    // CREATE/JOIN ACK is a verified snapshot, not a response to a paginated
+    // history request. Keep it available even if the history API is broken.
+    seedRoomSnapshot: (state, action:PayloadAction<{chatId:string;members:CreatedRoomMember[];messages:ChatMessage[];owner?:string}>)=>{
+      const {chatId,members,messages,owner}=action.payload;
+      if(!chatId.startsWith('room:')||messages.some(m=>m.chatId!==chatId||m.type!==1))return;
+      const history=state.historyByChat[chatId]??{loading:false,error:null,loadedPages:[],hasMore:false};
+      history.roomMembers=members;
+      history.roomOwner=owner && members.some(m=>m.name===owner)?owner:undefined;
+      history.roomReportedOwner=owner;
+      history.roomMembersError=undefined;
+      state.historyByChat[chatId]=history;
+      const current=state.messages.filter(m=>m.chatId===chatId);
+      state.messages=state.messages.filter(m=>m.chatId!==chatId);
+      state.messages.push(...mergeChatHistory(current,messages));
+    },
     addMessage: (state, action: PayloadAction<ChatMessage>) => {
       const alreadyAdded = state.messages.some(
           (message) =>
               message.chatId === action.payload.chatId &&
-              message.id === action.payload.id &&
-              message.senderId === action.payload.senderId &&
-              message.recipientId === action.payload.recipientId &&
-              message.content === action.payload.content &&
-              message.createdAt === action.payload.createdAt,
+              message.id === action.payload.id,
       );
-      if (!alreadyAdded) state.messages.push(action.payload);
+      if (!alreadyAdded) {
+        const item=action.payload;
+        // Reconcile late realtime with history already present, rather than append blindly.
+        const current=state.messages.filter(m=>m.chatId===item.chatId);
+        state.messages=state.messages.filter(m=>m.chatId!==item.chatId);
+        state.messages.push(...mergeChatHistory(current,[item]));
+      }
     },
     replaceMessage: (state, action: PayloadAction<{ id: string; message: ChatMessage }>) => {
       const chatId = action.payload.message.chatId;
@@ -83,10 +111,27 @@ const messagesSlice = createSlice({
           (message) => message.chatId === chatId && message.id === action.payload.message.id,
       );
       if (confirmedIndex >= 0 && confirmedIndex !== optimisticIndex) {
+        state.messages[confirmedIndex].sendStatus = action.payload.message.sendStatus;
         state.messages.splice(optimisticIndex, 1);
         return;
       }
-      state.messages[optimisticIndex] = action.payload.message;
+      const knownServerIds=state.messages[optimisticIndex].knownServerIds;
+      state.messages[optimisticIndex] = {...action.payload.message,...(action.payload.message.id.startsWith('ack:')?{knownServerIds}:{})};
+      const current=state.messages.filter(m=>m.chatId===chatId);
+      state.messages=state.messages.filter(m=>m.chatId!==chatId);
+      state.messages.push(...mergeChatHistory(current,[]));
+    },
+    setMessageStatus: (state, action: PayloadAction<{chatId:string;id:string;status:NonNullable<ChatMessage['sendStatus']>}>) => {
+      const item = state.messages.find(m => m.chatId === action.payload.chatId && m.id === action.payload.id);
+      if (item) {
+        item.sendStatus = action.payload.status;
+        if (action.payload.status==='unconfirmed') {
+          const chatId=action.payload.chatId;
+          const current=state.messages.filter(m=>m.chatId===chatId);
+          state.messages=state.messages.filter(m=>m.chatId!==chatId);
+          state.messages.push(...mergeChatHistory(current,[]));
+        }
+      }
     },
     removeMessage: (state, action: PayloadAction<{ chatId: string; id: string }>) => {
       state.messages = state.messages.filter(
@@ -94,16 +139,14 @@ const messagesSlice = createSlice({
       );
     },
     importLocalMessages: (state, action: PayloadAction<ChatMessage[]>) => {
-      for (const item of action.payload) {
-        if (!state.messages.some(m => m.id === item.id && m.chatId === item.chatId)) state.messages.push(item);
-      }
+      state.messages = mergeChatBackup(state.messages,action.payload);
     },
     clearConversationMessages: (state, action: PayloadAction<string>) => {
       state.messages = state.messages.filter(message => message.chatId !== action.payload);
       delete state.historyByChat[action.payload];
     },
     invalidateHistory: (state) => {
-      for (const history of Object.values(state.historyByChat)) history.loadedPages = [];
+      for (const history of Object.values(state.historyByChat)) { history.loadedPages = []; history.roomOwner = undefined; history.roomReportedOwner = undefined; }
     },
     deleteMessage: (state, action: PayloadAction<string>) => {
       state.messages = state.messages.filter((message) => message.id !== action.payload);
@@ -119,12 +162,15 @@ const messagesSlice = createSlice({
             loadedPages: [],
             hasMore: false,
           };
+          history.requestId = action.meta.requestId;
+          history.requestedPage = action.meta.arg.page ?? 1;
           history.loading = true;
           history.error = null;
           state.historyByChat[chatId] = history;
         })
         .addCase(fetchPeopleChatHistory.fulfilled, (state, action) => {
           const { chatId, page, messages } = action.payload;
+          if (state.historyByChat[chatId]?.requestId !== action.meta.requestId) return;
           const history = state.historyByChat[chatId] ?? {
             loading: false,
             error: null,
@@ -133,45 +179,23 @@ const messagesSlice = createSlice({
           };
           state.historyByChat[chatId] = history;
 
-          if (page === 1) {
-            const currentMessages = state.messages.filter((message) => message.chatId === chatId);
-            const loadedIds = new Set(messages.map((message) => message.id));
-            // Group broadcasts often have no server ID. On history refresh, match
-            // provisional live messages to the authoritative server record once.
-            const consumed = new Set<string>();
-            const realtimeMessages = currentMessages.filter(message => {
-              if (!message.orderAt || loadedIds.has(message.id)) return false;
-              if (message.type !== 1 || !message.id.startsWith('live:')) return true;
-              const match = messages.find(authoritative => {
-                if (consumed.has(authoritative.id) || authoritative.type !== 1) return false;
-                if (authoritative.senderId.toLowerCase() !== message.senderId.toLowerCase() || authoritative.content !== message.content) return false;
-                const a = parseChatTime(authoritative.createdAt);
-                const b = parseChatTime(message.createdAt);
-                return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 5 * 60_000;
-              });
-              if (match) { consumed.add(match.id); return false; }
-              return true;
-            });
-            state.messages = state.messages.filter((message) => message.chatId !== chatId);
-            state.messages.push(...messages);
-            state.messages.push(...realtimeMessages);
-          } else {
-            const existingIds = new Set(state.messages.filter((message) => message.chatId === chatId).map((message) => message.id));
-            state.messages.push(...messages.filter((message) => !existingIds.has(message.id)));
-          }
+          const currentMessages = state.messages.filter(message => message.chatId === chatId);
+          state.messages = state.messages.filter(message => message.chatId !== chatId);
+          state.messages.push(...mergeChatHistory(currentMessages, messages.map(message => ({...message, chatId, historyPage:page}))));
 
           history.loading = false;
           history.error = null;
+          if (action.payload.roomMembers) history.roomMembers = action.payload.roomMembers;
           if (!history.loadedPages.includes(page)) history.loadedPages.push(page);
           history.loadedPages.sort((a, b) => a - b);
-          history.hasMore = messages.length === 50;
+          if (page === Math.max(...history.loadedPages)) history.hasMore = messages.length === 50;
         })
         .addCase(fetchPeopleChatHistory.rejected, (state, action) => {
           const chatId = action.meta.arg.chatId;
           const history = state.historyByChat[chatId];
-          if (!history) return;
+          if (!history || history.requestId !== action.meta.requestId) return;
           history.loading = false;
-          history.error = action.payload ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
+          history.error = action.payload?.message ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
         })
         .addCase(fetchRoomChatHistory.pending, (state, action) => {
           const chatId = action.meta.arg.chatId;
@@ -181,12 +205,15 @@ const messagesSlice = createSlice({
             loadedPages: [],
             hasMore: false,
           };
+          history.requestId = action.meta.requestId;
+          history.requestedPage = action.meta.arg.page ?? 1;
           history.loading = true;
           history.error = null;
           state.historyByChat[chatId] = history;
         })
         .addCase(fetchRoomChatHistory.fulfilled, (state, action) => {
           const { chatId, page, messages } = action.payload;
+          if (state.historyByChat[chatId]?.requestId !== action.meta.requestId) return;
           const history = state.historyByChat[chatId] ?? {
             loading: false,
             error: null,
@@ -195,48 +222,37 @@ const messagesSlice = createSlice({
           };
           state.historyByChat[chatId] = history;
 
-          if (page === 1) {
-            const currentMessages = state.messages.filter((message) => message.chatId === chatId);
-            const loadedIds = new Set(messages.map((message) => message.id));
-            // Group broadcasts often have no server ID. On history refresh, match
-            // provisional live messages to the authoritative server record once.
-            const consumed = new Set<string>();
-            const realtimeMessages = currentMessages.filter(message => {
-              if (!message.orderAt || loadedIds.has(message.id)) return false;
-              if (message.type !== 1 || !message.id.startsWith('live:')) return true;
-              const match = messages.find(authoritative => {
-                if (consumed.has(authoritative.id) || authoritative.type !== 1) return false;
-                if (authoritative.senderId.toLowerCase() !== message.senderId.toLowerCase() || authoritative.content !== message.content) return false;
-                const a = parseChatTime(authoritative.createdAt);
-                const b = parseChatTime(message.createdAt);
-                return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 5 * 60_000;
-              });
-              if (match) { consumed.add(match.id); return false; }
-              return true;
-            });
-            state.messages = state.messages.filter((message) => message.chatId !== chatId);
-            state.messages.push(...messages);
-            state.messages.push(...realtimeMessages);
-          } else {
-            const existingIds = new Set(state.messages.filter((message) => message.chatId === chatId).map((message) => message.id));
-            state.messages.push(...messages.filter((message) => !existingIds.has(message.id)));
-          }
+          const currentMessages = state.messages.filter(message => message.chatId === chatId);
+          state.messages = state.messages.filter(message => message.chatId !== chatId);
+          state.messages.push(...mergeChatHistory(currentMessages, messages.map(message => ({...message, chatId, historyPage:page}))));
 
           history.loading = false;
           history.error = null;
+          if (action.payload.roomMembers !== undefined) history.roomMembers = action.payload.roomMembers;
+          history.roomMembersError = action.payload.roomMembersError;
+          history.roomOwner = action.payload.roomOwner;
+          history.roomReportedOwner = action.payload.roomReportedOwner;
           if (!history.loadedPages.includes(page)) history.loadedPages.push(page);
           history.loadedPages.sort((a, b) => a - b);
-          history.hasMore = messages.length === 50;
+          if (page === Math.max(...history.loadedPages)) history.hasMore = messages.length === 50;
         })
         .addCase(fetchRoomChatHistory.rejected, (state, action) => {
           const chatId = action.meta.arg.chatId;
           const history = state.historyByChat[chatId];
-          if (!history) return;
+          if (!history || history.requestId !== action.meta.requestId) return;
           history.loading = false;
-          history.error = action.payload ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
+          history.error = action.payload?.message ?? action.error.message ?? "Không thể tải lịch sử tin nhắn.";
+          history.roomOwner = undefined;
+          history.roomReportedOwner = undefined;
+          // A valid roster in a named successful response can be shown even if the page is invalid.
+          // Never mark the page loaded or synthesize messages.
+          if (action.payload?.roomMembers !== undefined) {
+            history.roomMembers = action.payload.roomMembers;
+            history.roomMembersError = undefined;
+          } else history.roomMembersError = 'Chưa lấy được danh sách thành viên từ máy chủ.';
         });
   },
 });
 
-export const { addMessage, replaceMessage, removeMessage, clearConversationMessages, deleteMessage, importLocalMessages, invalidateHistory } = messagesSlice.actions;
+export const { seedRoomSnapshot, resetMessages, addMessage, replaceMessage, setMessageStatus, removeMessage, clearConversationMessages, deleteMessage, importLocalMessages, invalidateHistory } = messagesSlice.actions;
 export default messagesSlice.reducer;

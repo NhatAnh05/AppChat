@@ -1,13 +1,22 @@
+import MediaDraft, {type DraftFile} from './MediaDraft';
+import CameraCapture from './CameraCapture';
+import {encodeChatContent} from '../services/chatContentCodec.ts';
+import { isHistoryUnsupported } from "../services/chatHistoryTransport.ts";
+import VoicePreview from "./VoicePreview";
+import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '../services/sessionScope.ts';
 import { type FormEvent, useState, useEffect, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { addMessage, removeMessage, replaceMessage } from "../features/messages/messagesSlice";
-import { peopleChatService } from "../services/peopleChatService";
+import { addMessage, setMessageStatus, replaceMessage, fetchPeopleChatHistory, fetchRoomChatHistory } from "../features/messages/messagesSlice";
+import { peopleChatService, UnconfirmedSendError } from "../services/peopleChatService";
 import { sendRoomMessage } from "../services/roomChatService.ts";
 import { roomNameFromChatId } from "../services/roomChatProtocol.ts";
+import { MAX_MEDIA_ATTACHMENTS } from "../services/mediaMessages.ts";
 import { uploadMedia } from "../services/mediaUpload";
-import { encodeMediaMessage, type LyraMediaKind } from "../services/mediaMessage";
+import { type LyraMediaKind } from "../services/mediaMessage";
 import { makeReply, type ReplyReference } from "../services/messageInteractions";
 import type { AppDispatch, RootState } from "../store/store";
+import { hasLinkedServerHistory } from "../services/chatHistoryReconciliation.ts";
+import { useVoiceRecorder } from "../services/useVoiceRecorder.ts";
 import { readDraft, saveDraft } from "../services/conversationStorage.ts";
 
 type MessageInputProps = {
@@ -21,11 +30,14 @@ type MessageInputProps = {
 };
 
 export default function MessageInput({ chatId, currentUserId, onMessageSent, isGroup = false, replyTo, mentionRequest, onCancelReply }: MessageInputProps) {
+  const [workspaceSession] = useState(currentSessionSignal);
+  const voice = useVoiceRecorder(workspaceSession);
   const [content, setContent] = useState(() => readDraft(currentUserId, chatId));
   // Tự động lưu bản nháp theo tài khoản/hội thoại ngay khi nội dung thay đổi.
   useEffect(() => saveDraft(currentUserId, chatId, content), [currentUserId, chatId, content]);
   const [sending, setSending] = useState(false);
   const [inputError, setInputError] = useState('');
+  const [uncertainId, setUncertainId] = useState<string | null>(null);
   const appliedMention = useRef<number | null>(null);
   useEffect(() => {
     if (!mentionRequest || appliedMention.current === mentionRequest.id) return;
@@ -33,8 +45,10 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
     setContent(previous => `${previous}${previous && !/\s$/.test(previous) ? ' ' : ''}${mentionRequest.text}`);
     inputRef.current?.focus();
   }, [mentionRequest]);
-  const sendingGroupRef = useRef(false);
-  const [uploading, setUploading] = useState(false);
+  const sendBusyRef = useRef(false);
+  const [mediaDraft,setMediaDraft]=useState<DraftFile[]|null>(null);
+  const [cameraOpen,setCameraOpen]=useState(false);
+  const uploading = Boolean(mediaDraft);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectedKind = useRef<LyraMediaKind>("file");
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -93,97 +107,114 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
   const dispatch = useDispatch<AppDispatch>();
   const messages = useSelector((state: RootState) => state.messages.messages);
 
-  const sendContent = async (value: string, clearInput = false) => {
+  const linkedHistory = hasLinkedServerHistory(messages, chatId, uncertainId);
+  const visibleError = linkedHistory ? '' : inputError;
+  const groupUncertain = isGroup && Boolean(uncertainId) && messages.some(m=>m.chatId===chatId&&m.id===uncertainId&&m.sendStatus==='unconfirmed');
+
+  const sendContent = async (value: string, clearInput = false, session = workspaceSession) => {
+    assertCurrentSession(session);
     const trimmedContent = value.trim();
     if (!trimmedContent) return;
-    if (isGroup) {
-      if (sendingGroupRef.current) return;
-      sendingGroupRef.current = true;
-      setSending(true);
-      if (clearInput) setContent('');
-      try {
-        const confirmed = await sendRoomMessage(roomNameFromChatId(chatId), trimmedContent);
-        dispatch(addMessage({...confirmed, orderAt:new Date().toISOString()}));
-        onMessageSent?.();
-        if (clearInput) onCancelReply?.();
-      } catch (error) {
-        if (clearInput) setContent(previous => previous || trimmedContent);
-        throw error;
-      } finally { sendingGroupRef.current = false; setSending(false); }
-      return;
-    }
+    if (sendBusyRef.current) throw new Error("Đang gửi một tin nhắn khác, vui lòng thử lại.");
+    sendBusyRef.current = true;
+    setSending(true);
     const knownMessageIds = messages.filter(m => m.chatId === chatId).map(m => m.id);
     const sentAt = new Date().toISOString();
-    const optimisticId = crypto.randomUUID();
+    const optimisticId = `local:${crypto.randomUUID()}`;
     if (clearInput) setContent("");
     dispatch(addMessage({
       id: optimisticId, chatId, senderId: currentUserId, senderName: currentUserId,
-      recipientId: chatId, recipientName: chatId, content: trimmedContent,
-      createdAt: sentAt, orderAt: sentAt, type: 0,
+      recipientId: isGroup ? roomNameFromChatId(chatId) : chatId, content: trimmedContent,
+      createdAt: sentAt, orderAt: sentAt, knownServerIds:knownMessageIds.filter(id=>! /^(local|live|ack):/.test(id)), type: isGroup ? 1 : 0, sendStatus:'pending',
     }));
     try {
-      const confirmed = await peopleChatService.sendMessage(currentUserId, chatId, trimmedContent, knownMessageIds);
-      if (!confirmed) throw new Error("Máy chủ chưa xác nhận tin nhắn. Không thể coi đây là gửi thành công.");
-      dispatch(replaceMessage({ id: optimisticId, message: { ...confirmed, orderAt: sentAt } }));
+      const confirmed = isGroup
+        ? await sendRoomMessage(roomNameFromChatId(chatId), trimmedContent, {knownMessageIds})
+        : await peopleChatService.sendMessage(currentUserId, chatId, trimmedContent, knownMessageIds);
+      assertCurrentSession(session);
+      if (!confirmed) throw new UnconfirmedSendError("Máy chủ chưa xác nhận tin nhắn.");
+      dispatch(replaceMessage({ id: optimisticId, message: { ...confirmed, chatId, orderAt: sentAt, sendStatus:'confirmed' } }));
       onMessageSent?.();
       if (clearInput) onCancelReply?.();
     } catch (error) {
-      dispatch(removeMessage({ chatId, id: optimisticId }));
-      if (clearInput) setContent(previous => previous || trimmedContent);
+      if (isCurrentSession(session)) {
+        const uncertain = error instanceof UnconfirmedSendError;
+        dispatch(setMessageStatus({chatId,id:optimisticId,status:uncertain?'unconfirmed':'failed'}));
+        if (uncertain) {
+          setUncertainId(optimisticId);
+          if(clearInput || replyTo)onCancelReply?.();
+          const args={username:isGroup?roomNameFromChatId(chatId):chatId,chatId,page:1,force:true};
+          if (!isHistoryUnsupported(isGroup?'room':'people',args.username)) void dispatch(isGroup?fetchRoomChatHistory(args):fetchPeopleChatHistory(args));
+        } else if (clearInput) setContent(previous => previous || content);
+      }
       throw error;
-    }
+    } finally { sendBusyRef.current=false; setSending(false); }
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (mediaDraft || cameraOpen || sendBusyRef.current || voice.phase!=="idle" || voice.file) return;
+    setUncertainId(null);
     setInputError('');
+    if (!content.trim()) return;
     try { await sendContent(replyTo ? makeReply(content, replyTo) : content, true); }
     catch (error) { setInputError(error instanceof Error ? error.message : "Không gửi được tin nhắn."); }
   };
 
   const chooseMedia = (kind: LyraMediaKind) => {
+    if (mediaDraft || cameraOpen || sendBusyRef.current || voice.phase!=="idle" || voice.file) return;
     setMediaMenuOpen(false);
     selectedKind.current = kind;
     if (fileInputRef.current) {
+      fileInputRef.current.multiple = kind !== "audio";
       fileInputRef.current.accept = kind === "image" ? "image/*" : kind === "video" ? "video/*" : kind === "gif" ? "image/gif" : ".pdf,.txt,.csv,.zip,.docx,.xlsx,.pptx,image/*,video/*";
       fileInputRef.current.value = "";
       fileInputRef.current.click();
     }
   };
 
-  const handleMediaFile = async (file?: File) => {
-    if (!file || uploading) return;
-    setUploading(true);
-    try {
-      const media = await uploadMedia(file, selectedKind.current);
-      await sendContent(encodeMediaMessage(media));
-    } catch (error) {
-      setInputError(error instanceof Error ? error.message : "Không gửi được tệp.");
-    } finally { setUploading(false); }
+  const handleMediaFiles = async (files: File[], kind = selectedKind.current) => {
+    if (!files.length || mediaDraft || sendBusyRef.current || !isCurrentSession(workspaceSession)) return;
+    if (files.length > MAX_MEDIA_ATTACHMENTS) {setInputError(`Chọn tối đa ${MAX_MEDIA_ATTACHMENTS} tệp mỗi lần.`);return;}
+    if (files.some(file=>!file.size||file.size>25*1024*1024)) {setInputError('Mỗi tệp phải lớn hơn 0 và không vượt 25 MiB.');return;}
+    setInputError('');setMediaDraft(files.map(file=>({file,kind})));
   };
 
   const kindFromFile = (file: File): LyraMediaKind => file.type === 'image/gif' ? 'gif' :
     file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'file';
   const pasteMedia = (event: React.ClipboardEvent<HTMLInputElement>) => {
-    const file = event.clipboardData.files.item(0);
-    if (!file) return; // Giữ nguyên thao tác dán văn bản thông thường.
+    const files = Array.from(event.clipboardData.files);
+    if (!files.length) return; // Giữ nguyên thao tác dán văn bản thông thường.
     event.preventDefault();
-    selectedKind.current = kindFromFile(file);
-    void handleMediaFile(file);
+    if(cameraOpen||mediaDraft||voice.phase!=='idle'||voice.file)return;
+    selectedKind.current = files.length===1?kindFromFile(files[0]):'file';
+    void handleMediaFiles(files);
   };
   const dropMedia = (event: React.DragEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const file = event.dataTransfer.files[0];
-    if (!file) return;
-    selectedKind.current = kindFromFile(file);
-    void handleMediaFile(file);
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
+    if(cameraOpen||mediaDraft||voice.phase!=='idle'||voice.file)return;
+    selectedKind.current = files.length===1?kindFromFile(files[0]):'file';
+    void handleMediaFiles(files);
   };
 
+  const sendAlbum=async(value:string)=>{
+    assertCurrentSession(workspaceSession);
+    const encoded=replyTo?makeReply(value,replyTo):value;
+    if(encodeChatContent(encoded).length>10000)throw new Error('Album vượt giới hạn 10000 ký tự API. Hãy bỏ bớt tệp hoặc rút ngắn chú thích.');
+    if(mediaDraft?.some(row=>row.kind==='audio'))voice.clearFile();
+    setMediaDraft(null);setUncertainId(null);setInputError('');
+    try{await sendContent(encoded,false,workspaceSession);onCancelReply?.();}
+    catch(error){setInputError(error instanceof Error?error.message:'Không gửi được album. Kiểm tra lịch sử trước khi gửi lại.');}
+  };
   return (
-      <form className={`message-input-container ${replyTo ? "has-reply" : ""}`} onSubmit={handleSubmit}
+      <form className={`message-input-container ${replyTo || visibleError ? "has-reply" : ""}`} onSubmit={handleSubmit}
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={dropMedia}>
-        {inputError && <div className="lyra-composer-error" role="alert">
-          <span>{inputError}</span>
+        {mediaDraft&&<MediaDraft files={mediaDraft} session={workspaceSession} upload={(file,kind,signal,onProgress)=>uploadMedia(file,kind,currentUserId,isGroup?roomNameFromChatId(chatId):chatId,isGroup,workspaceSession,{signal,onProgress})} onSend={sendAlbum} onClose={()=>setMediaDraft(null)}/>}
+        {cameraOpen&&<CameraCapture session={workspaceSession} onClose={()=>setCameraOpen(false)} onCapture={(file,kind)=>{setCameraOpen(false);void handleMediaFiles([file],kind);}}/>}
+        {visibleError && <div className={`lyra-composer-error${groupUncertain?' lyra-composer-uncertain':''}`} role={groupUncertain?'status':'alert'}>
+          <span>{groupUncertain?'Chưa có xác nhận từ máy chủ. Không gửi lại ngay để tránh trùng tin.':visibleError}</span>
           <button type="button" onClick={() => setInputError('')} aria-label="Đóng thông báo lỗi">×</button>
         </div>}
         {replyTo && <div className="lyra-reply-composer" aria-label="Đang trả lời tin nhắn">
@@ -191,16 +222,25 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
           <div><strong>Trả lời {replyTo.sender}</strong><span>{replyTo.excerpt}</span></div>
           <button type="button" title="Hủy trả lời" aria-label="Hủy trả lời" onClick={onCancelReply}><i className="bi bi-x-lg" /></button>
         </div>}
-        <input ref={fileInputRef} type="file" hidden onChange={e => void handleMediaFile(e.target.files?.[0])} />
+        {(voice.phase!=='idle'||voice.file||voice.error||voice.warning) && <div className="lyra-voice-controls" role="status">
+          {voice.error && <span role="alert">{voice.error}</span>}
+          {voice.warning && <span className="lyra-voice-warning">{voice.warning}</span>}
+          {voice.phase==='permission'&&<span>Đang yêu cầu quyền microphone…</span>}
+          {voice.phase==='recording'&&<><span>Đang ghi âm · {voice.elapsed}s / 120s · {voice.device}</span><meter min={0} max={1} value={voice.level} aria-label="Mức tín hiệu microphone"/><button type="button" onClick={voice.stop}>Dừng</button></>}
+          {voice.phase==='stopping'&&<span>Đang hoàn tất bản ghi…</span>}
+          {voice.file&&<><span>Nghe thử trước khi gửi · {(voice.file.size/1024).toFixed(0)} KB</span><VoicePreview file={voice.file}/><button type="button" disabled={uploading||sending||cameraOpen} onClick={()=>{if(voice.file)void handleMediaFiles([voice.file],'audio');}}>Gửi ghi âm</button></>}
+          <button type="button" disabled={uploading||sending||cameraOpen} onClick={voice.cancel}>Hủy</button>
+        </div>}
+        <input ref={fileInputRef} type="file" hidden onChange={e => void handleMediaFiles(Array.from(e.target.files ?? []))} />
         <div className="media-attach-anchor" ref={mediaMenuRef}>
           <button
               type="button"
               className="media-plus-toggle"
-              title="Đính kèm ảnh, video, GIF hoặc tệp"
+              title={`Đính kèm ảnh, video, GIF hoặc tệp (tối đa ${MAX_MEDIA_ATTACHMENTS})`}
               aria-label="Thêm nội dung đính kèm"
               aria-haspopup="menu"
               aria-expanded={mediaMenuOpen}
-              disabled={uploading}
+              disabled={Boolean(mediaDraft)||cameraOpen||uploading || sending || voice.phase!=="idle" || Boolean(voice.file)}
               onClick={() => { setEmojiOpen(false); setMediaMenuOpen(open => !open); }}
           >
             <i className={`bi ${mediaMenuOpen ? "bi-x-lg" : "bi-plus-lg"}`} aria-hidden="true" />
@@ -210,14 +250,15 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
                 <button type="button" role="menuitem" onClick={() => chooseMedia("image")}> <i className="bi bi-image" aria-hidden="true" /> <span>Hình ảnh</span> </button>
                 <button type="button" role="menuitem" onClick={() => chooseMedia("video")}> <i className="bi bi-camera-video" aria-hidden="true" /> <span>Video</span> </button>
                 <button type="button" role="menuitem" onClick={() => chooseMedia("gif")}> <i className="bi bi-filetype-gif" aria-hidden="true" /> <span>GIF</span> </button>
+                <button type="button" role="menuitem" onClick={()=>{setMediaMenuOpen(false);setCameraOpen(true);}}><i className="bi bi-camera"/> Camera</button>
                 <button type="button" role="menuitem" onClick={() => chooseMedia("file")}> <i className="bi bi-paperclip" aria-hidden="true" /> <span>Tệp</span> </button>
               </div>
           )}
         </div>
-        <button type="button" className="quick-action-button" title="Gửi hình ảnh" aria-label="Gửi hình ảnh" disabled={uploading} onClick={() => chooseMedia("image")}>
+        <button type="button" className="quick-action-button" title="Gửi hình ảnh" aria-label="Gửi hình ảnh" disabled={Boolean(mediaDraft)||cameraOpen||uploading || sending || voice.phase!=="idle" || Boolean(voice.file)} onClick={() => chooseMedia("image")}>
           <i className="bi bi-image" aria-hidden="true" />
         </button>
-        <button type="button" className="quick-action-button" title="Đính kèm tệp" aria-label="Đính kèm tệp" disabled={uploading} onClick={() => chooseMedia("file")}>
+        <button type="button" className="quick-action-button" title="Đính kèm tệp" aria-label="Đính kèm tệp" disabled={Boolean(mediaDraft)||cameraOpen||uploading || sending || voice.phase!=="idle" || Boolean(voice.file)} onClick={() => chooseMedia("file")}>
           <i className="bi bi-paperclip" aria-hidden="true" />
         </button>
         <div className="emoji-picker-anchor" ref={emojiPanelRef}>
@@ -252,11 +293,11 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
             onPaste={pasteMedia}
             aria-label={"Nội dung tin nhắn"}
         />
-        <button type="button" className="voice-action-button" title="Ghi âm" aria-label="Ghi âm">
+        <button type="button" className="voice-action-button" title="Ghi âm" aria-label="Ghi âm" disabled={Boolean(mediaDraft)||cameraOpen||uploading||sending||voice.phase!=="idle"||Boolean(voice.file)} onClick={()=>void voice.start()}>
           <i className="bi bi-mic" aria-hidden="true" />
         </button>
-        <button className="send-button" type="submit" disabled={!content.trim() || uploading || sending}>
-          {uploading ? "Đang tải..." : sending ? "Đang gửi..." : "Gửi"}
+        <button className="send-button" type="submit" disabled={Boolean(mediaDraft)||cameraOpen||!content.trim() || uploading || sending || voice.phase!=="idle" || Boolean(voice.file)}>
+          <i className="bi bi-send" aria-hidden="true" /> {uploading ? "Đang tải..." : sending ? "Đang gửi..." : "Gửi"}
         </button>
       </form>
   );

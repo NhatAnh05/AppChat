@@ -1,9 +1,11 @@
+import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 import type { ChatMessage } from "../types/chat.ts";
 import { websocketService, type WebSocketMessage } from "./websocket.ts";
-import { ensureLoginConnection } from "./loginService.ts";
+import { ensureLoginConnection, getAuthenticatedUsername } from "./loginService.ts";
 import { encodeChatContent, decodeChatContent } from "./chatContentCodec.ts";
 import { requestChatHistory } from "./chatHistoryTransport.ts";
 import { enqueueChatSend } from "./chatSendQueue.ts";
+import { parseSendAcknowledgement, sameChatUser } from "./serverMessage.ts";
 
 type ApiPeopleMessage = {
   id: string | number;
@@ -23,14 +25,17 @@ type ApiSentPeopleMessage = {
   type?: number | string;
 };
 
-let sendRequestQueue: Promise<void> = Promise.resolve();
+
+const acknowledgedIds = new WeakMap<WebSocket, Set<string>>();
 const RESPONSE_TIMEOUT_MS = 10_000;
+// Excel #14 describes forwarding to the recipient, not a sender ACK.
+// A bounded wait avoids blocking all authenticated operations for ten seconds.
+const PERSONAL_ACK_TIMEOUT_MS = 4_000;
 
 class SendConfirmationMissingError extends Error {}
+import { ensureCorrelatedConnection, quarantineResponse, UnconfirmedSendError } from './requestCorrelation.ts';
+export { UnconfirmedSendError } from './requestCorrelation.ts';
 
-async function ensureAuthenticatedConnection(): Promise<void> {
-  await ensureLoginConnection();
-}
 
 function mapMessage(message: ApiPeopleMessage, chatId: string): ChatMessage {
   return {
@@ -59,60 +64,80 @@ function validateMessages(data: unknown): ApiPeopleMessage[] {
         typeof message.to !== "string" ||
         typeof message.mes !== "string" ||
         typeof message.createAt !== "string" ||
-        typeof message.type !== "number"
+        ![0,"0","people"].includes(message.type as number|string)
     ) {
       throw new Error("Tin nhắn thiếu dữ liệu.");
     }
 
-    return message as ApiPeopleMessage;
+    return {...message,type:0} as ApiPeopleMessage;
   });
 }
 
-function requestHistory(username: string, page: number): Promise<WebSocketMessage> {
+function requestHistory(username: string, page: number, signal?: AbortSignal): Promise<WebSocketMessage> {
   // Theo API giảng viên, người và phòng dùng chung CHAT_PEOPLE_GET_MES.
   // Hàng đợi chung ngăn phản hồi của nhóm bị gán nhầm cho chat cá nhân.
-  return requestChatHistory(username,page,'people',RESPONSE_TIMEOUT_MS);
+  return requestChatHistory(username,page,'people',RESPONSE_TIMEOUT_MS,signal);
 }
 
-function requestSendMessage(sender: string, recipient: string, content: string): Promise<WebSocketMessage> {
-  const request = sendRequestQueue.catch(() => undefined).then(() => new Promise<WebSocketMessage>((resolve, reject) => {
+function requestSendMessage(sender: string, recipient: string, content: string, session: AbortSignal, knownIds: Set<string>): Promise<WebSocketMessage> {
+  assertCurrentSession(session);
+  const socket = websocketService.getSocket();
+  return new Promise<WebSocketMessage>((resolve, reject) => {
     let unsubscribeMessage = () => {};
     let unsubscribeStatus = () => {};
     let settled = false;
-    const timeout = window.setTimeout(() => {
+    const timeout = setTimeout(() => {
+      quarantineResponse(socket,'send');
+      websocketService.diagnostic('SEND_CHAT', 'ack-timeout');
       cleanup();
       reject(new SendConfirmationMissingError("Chưa nhận được xác nhận từ máy chủ."));
-    }, RESPONSE_TIMEOUT_MS);
+    }, PERSONAL_ACK_TIMEOUT_MS);
 
     const cleanup = () => {
       if (settled) return;
       settled = true;
       unsubscribeMessage();
       unsubscribeStatus();
-      window.clearTimeout(timeout);
+      session.removeEventListener("abort", onAbort);
+      clearTimeout(timeout);
     };
 
+    const onAbort = () => { cleanup(); reject(new Error("Phiên đăng nhập đã thay đổi.")); };
+    session.addEventListener("abort", onAbort, {once:true});
     unsubscribeMessage = websocketService.on("SEND_CHAT", (message) => {
-      const data = message.data as Partial<ApiSentPeopleMessage> | null;
-      // SEND_CHAT dùng chung cho chat nhóm và chat cá nhân. Không xác nhận từ
-      // một broadcast nhóm, tin của người khác hoặc một ACK success chung chung.
-      if (data?.type === 1 || data?.type === 'room') return;
+      if (session.aborted || websocketService.getSocket() !== socket) { onAbort(); return; }
+      const data = parseSendAcknowledgement(message.data);
+      if (data?.type === 1) return;
       if (message.status === "error") {
+        // A targeted error for another conversation is not our response.
+        const outer = message.data as {type?:unknown;to?:unknown;name?:unknown;data?:{type?:unknown;to?:unknown;name?:unknown}} | null;
+        const row = outer?.data ?? outer;
+        if (row?.type === 1 || row?.type === '1' || row?.type === 'room' ||
+          typeof row?.to === 'string' && !sameChatUser(row.to,recipient) ||
+          typeof row?.name === 'string' && !sameChatUser(row.name,sender)) return;
         cleanup();
         reject(new Error(message.mes ?? "Gửi tin nhắn thất bại."));
         return;
       }
-      if (message.status !== "success") return;
-      if (!data || typeof data.to !== 'string' || typeof data.mes !== 'string') return;
-      if (data.to.trim().toLowerCase() !== recipient.trim().toLowerCase()) return;
-      if (data.mes !== content) return;
-      if (typeof data.name === 'string' && data.name.trim().toLowerCase() !== sender.trim().toLowerCase()) return;
+      if (message.status !== "success" || !data) {
+        websocketService.diagnostic('SEND_CHAT', 'ack-incomplete');
+        return;
+      }
+      if (!sameChatUser(data.to,recipient) || !sameChatUser(data.name,sender) || data.mes !== content) return;
+      if (data.id !== undefined && socket) {
+        const id = String(data.id);
+        const seen = acknowledgedIds.get(socket) ?? new Set<string>();
+        if (knownIds.has(id) || seen.has(id)) { websocketService.diagnostic('SEND_CHAT', 'ack-replay'); return; }
+        seen.add(id); acknowledgedIds.set(socket, seen);
+      }
+      websocketService.diagnostic('SEND_CHAT', 'ack-matched');
       cleanup();
-      resolve(message);
+      resolve({...message,data});
     });
 
     unsubscribeStatus = websocketService.onStatus((status) => {
       if (status === "ERROR" || status === "DISCONNECTED") {
+        quarantineResponse(socket,'send');
         cleanup();
         reject(new SendConfirmationMissingError("Mất kết nối khi gửi tin nhắn."));
       }
@@ -124,19 +149,19 @@ function requestSendMessage(sender: string, recipient: string, content: string):
       cleanup();
       reject(new Error("Mất kết nối. Tin nhắn chưa được gửi."));
     }
-  }));
-
-  sendRequestQueue = request.then(() => undefined, () => undefined);
-  return request;
+  });
 }
 
 export const peopleChatService = {
-  async getHistory(username: string, page = 1): Promise<ChatMessage[]> {
+  async getHistory(username: string, page = 1, signal?: AbortSignal): Promise<ChatMessage[]> {
     if (!username.trim()) throw new Error('Chưa chọn người trò chuyện.');
     const pageNumber = Number.isInteger(page) && page > 0 ? page : 1;
 
-    await ensureAuthenticatedConnection();
-    const response = await requestHistory(username, pageNumber);
+    const session = currentSessionSignal();
+    await ensureLoginConnection(session);
+    assertCurrentSession(session);
+    const response = await requestHistory(username, pageNumber, signal);
+    assertCurrentSession(session);
 
     if (response.status === "error") {
       const message = response.mes ?? 'Không tải được lịch sử tin nhắn.';
@@ -154,50 +179,32 @@ export const peopleChatService = {
       sender: string,
       recipient: string,
       content: string,
-      knownMessageIds: string[] = [],
+      knownMessageIds: string[] = [], // reject replayed known server IDs
   ): Promise<ChatMessage | null> {
     const trimmedContent = content.trim();
     const transportContent = encodeChatContent(trimmedContent);
+    if(transportContent.length>10000)throw new Error("Nội dung vượt giới hạn API 10000 ký tự sau mã hóa.");
     const orderAt = new Date().toISOString();
     if (!trimmedContent) throw new Error("Nhập nội dung tin nhắn.");
     if (!sender.trim() || !recipient.trim()) throw new Error("Thiếu người gửi hoặc người nhận.");
 
-    try {
-      await ensureAuthenticatedConnection();
-    } catch {
-      throw new Error("Không kết nối được máy chủ.");
-    }
-
+    const session = currentSessionSignal();
     let response: WebSocketMessage;
     try {
-      response = await enqueueChatSend(() => requestSendMessage(sender, recipient, transportContent));
+      response = await enqueueChatSend(async queuedSession => {
+        assertCurrentSession(session);
+        await ensureCorrelatedConnection(queuedSession,'send');
+        assertCurrentSession(session);
+        const user = getAuthenticatedUsername();
+        if (!user || user.trim().toLowerCase() !== sender.trim().toLowerCase()) throw new Error('Người gửi không thuộc phiên hiện tại.');
+        return requestSendMessage(sender, recipient, transportContent, session, new Set(knownMessageIds));
+      });
+      assertCurrentSession(session);
     } catch (error) {
       if (!(error instanceof SendConfirmationMissingError)) throw error;
-
-      try {
-        await ensureAuthenticatedConnection();
-        const knownIds = new Set(knownMessageIds);
-        // Some deployments do not emit a SEND_CHAT acknowledgment. Verify the
-        // actual server history, allowing a short delay for asynchronous writes.
-        for (let attempt = 0; attempt < 3; attempt++) {
-          if (attempt > 0) await new Promise(resolve => window.setTimeout(resolve, 1200 * attempt));
-          const historyResponse = await requestHistory(recipient, 1);
-          if (historyResponse.status === "error") continue;
-          const recentHistory = validateMessages(historyResponse.data)
-              .slice(0, 50)
-              .map(message => mapMessage(message, recipient));
-          const confirmedMessage = recentHistory.find(message =>
-              !knownIds.has(message.id) &&
-              message.senderId.toLowerCase() === sender.toLowerCase() &&
-              message.recipientId?.toLowerCase() === recipient.toLowerCase() &&
-              message.content === trimmedContent
-          );
-          if (confirmedMessage) return confirmedMessage;
-        }
-        throw new Error("Máy chủ chưa xác nhận hoặc chưa lưu tin nhắn chứa emoji. Chữ thường gửi được nhưng nội dung mã hóa chưa được server phản hồi. Hãy mở Nhật ký API để kiểm tra SEND_CHAT và CHAT_PEOPLE_GET_MES; không gửi lại liên tục để tránh trùng tin.", { cause: error });
-      } catch (historyError) {
-        throw historyError instanceof Error ? historyError : new Error("Không xác minh được trạng thái gửi tin.");
-      }
+      // No request ID in the teacher API: even a new matching history row is not
+      // proof of this particular send (another tab or delayed send may match).
+      throw new UnconfirmedSendError('Máy chủ chưa xác nhận lần gửi này. Tin có thể đã được lưu; kiểm tra lịch sử trước khi gửi lại.', {cause:error});
     }
 
     const data = response.data as Partial<ApiSentPeopleMessage> | null;
@@ -211,7 +218,7 @@ export const peopleChatService = {
     const recipientName = responseData.to ?? recipient;
 
     return {
-      id: String(responseData.id ?? crypto.randomUUID()),
+      id: String(responseData.id ?? `ack:${crypto.randomUUID()}`),
       chatId: recipient,
       senderId: senderName,
       senderName,
@@ -220,6 +227,7 @@ export const peopleChatService = {
       content: decodeChatContent(responseData.mes ?? transportContent),
       createdAt: responseData.createAt ?? new Date().toISOString(),
       orderAt,
+      sendStatus: 'confirmed',
       type: typeof responseData.type === "number" ? responseData.type : 0,
     };
   },

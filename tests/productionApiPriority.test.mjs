@@ -66,7 +66,7 @@ test('Production: kiểm tra online bằng event thành công, không dò thêm 
   disconnectLoginSession();
 });
 
-test('Deployment khác: CHECK_USER_ONLINE bị từ chối thì thử alias Excel đúng một lần', async () => {
+test('Deployment khác: CHECK_USER_ONLINE bị từ chối thì thử alias legacy đúng một lần', async () => {
   const socket = await login();
   const request = userService.checkUserOnline('alice');
   await waitTick();
@@ -76,5 +76,39 @@ test('Deployment khác: CHECK_USER_ONLINE bị từ chối thì thử alias Exce
   assert.equal(socket.sent.at(-1).data.event,'CHAT_CHECK_USER_ONLINE');
   socket.receive({event:'CHECK_USER_ONLINE',status:'success',data:{status:false}});
   assert.equal(await request,false);
+  disconnectLoginSession();
+});
+
+
+test('Excel contract: kiểm tra tài khoản gửi CHECK_USER_EXIST và nhận boolean trong data.status', async () => {
+  const socket = await login();
+  const request = userService.checkUserExist('alice');
+  await waitTick();
+  assert.deepEqual(socket.sent.filter(f => /CHECK_USER_EXIST/.test(f.data.event)).map(f => f.data.event), ['CHECK_USER_EXIST']);
+  socket.receive({event:'CHECK_USER_EXIST',status:'success',data:{status:true}});
+  assert.equal(await request, true);
+  disconnectLoginSession();
+});
+
+test('CHECK_USER_EXIST falls back to API16 alias only when the documented event is rejected', async () => {
+  const socket = await login();
+  const request = userService.checkUserExist('alice');
+  await waitTick();
+  assert.equal(socket.sent.at(-1).data.event, 'CHECK_USER_EXIST');
+  socket.receive({event:'ACTION_NOT_EXIT',status:'error',mes:'Unknown action'});
+  await waitTick();
+  assert.equal(socket.sent.at(-1).data.event, 'CHAT_CHECK_USER_EXIST');
+  socket.receive({event:'CHECK_USER_EXIST',status:'success',data:{status:false}});
+  assert.equal(await request, false);
+  disconnectLoginSession();
+});
+
+test('Excel contract: CHECK_USER_ONLINE uses the documented request event', async () => {
+  const socket = await login();
+  const request = userService.checkUserOnline('alice');
+  await waitTick();
+  assert.equal(socket.sent.at(-1).data.event, 'CHECK_USER_ONLINE');
+  socket.receive({event:'CHECK_USER_ONLINE',status:'success',data:{status:false}});
+  assert.equal(await request, false);
   disconnectLoginSession();
 });

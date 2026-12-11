@@ -1,105 +1,177 @@
-import { useEffect, useState } from 'react'
-import { useDispatch } from 'react-redux'
-import { fetchPeopleChatHistory, fetchRoomChatHistory } from '../features/messages/messagesSlice'
-import type { AppDispatch } from '../store/store'
+import { currentSessionSignal, isCurrentSession } from '../services/sessionScope.ts';
+import { useEffect, useRef, useState } from 'react'
+import { useDispatch, useSelector, useStore } from 'react-redux'
+import { addMessage, replaceMessage, setMessageStatus, fetchPeopleChatHistory, fetchRoomChatHistory } from '../features/messages/messagesSlice'
+import type { AppDispatch, RootState } from '../store/store'
+import type { MessagePreferences } from "../services/p4MessageTools.ts";
 import MessageList from './MessageList'
+import GroupRoleOverview from './GroupRoleOverview'
 import MessageInput from './MessageInput'
 import type { Chat } from '../types/chat'
 import type { ReplyReference } from '../services/messageInteractions'
-import { getRoomHistory, leaveRoom } from '../services/roomChatService.ts'
-import type { CreatedRoomMember } from '../services/createRoomProtocol.ts'
-import { readableGroupError } from '../services/groupManagement.ts'
+import { eligibleInviteFriends, makeRoomInviteCode, makeRoomInviteLink, makeRoomInviteMessage } from '../services/groupInvitation.ts';
+import { peopleChatService, UnconfirmedSendError } from '../services/peopleChatService.ts';
+import { groupOwnership, readableGroupError } from '../services/groupManagement.ts'
 import { isHistoryUnsupported } from '../services/chatHistoryTransport.ts'
 import { normalizeSearch } from '../services/messageWorkspace.ts'
+import { hasLinkedServerHistory } from '../services/chatHistoryReconciliation.ts';
+import { displayRoomRoster, observedRoomSenders } from '../services/roomRoster.ts';
 import { HISTORY_REFRESH_MS } from '../services/chatRefreshPolicy.ts'
 
 type ChatWindowProps = {
+    favoriteMode?: boolean
+    isFavorite?: boolean
+    onToggleFavorite?: () => void
     chat: Chat | null
     currentUserId: string
+    messagePreferences: MessagePreferences
+    onMessagePreferences: (next:MessagePreferences)=>void
     onMessageSent?: () => void
-    onRoomLeft?: (name:string) => void
+    onLeaveRoom?: (name:string) => Promise<void>
+    onRenameGroup?: (room:string,name:string)=>void
     onCheckPresence?: (username: string) => Promise<boolean | undefined>
     presenceError?: string | null
     presenceChecking?: boolean
     unreadCount?: number
     onOpenNotifications?: () => void
+    onOpenApiLog?: () => void
     onCompose?: () => void
+    onBack?: () => void
     onOpenSettings?: () => void
 }
 
-export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLeft, onCheckPresence, presenceError, presenceChecking, unreadCount = 0, onOpenNotifications, onCompose, onOpenSettings}: ChatWindowProps) {
+export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggleFavorite,chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings, onBack}: ChatWindowProps) {
     const dispatch = useDispatch<AppDispatch>()
+    const store = useStore<RootState>()
+    const friends = useSelector((state:RootState)=>state.contacts.friends);
+    const [inviteQuery,setInviteQuery]=useState('');
+    const [inviteSelected,setInviteSelected]=useState<string[]>([]);
+    const [inviteResults,setInviteResults]=useState<Record<string,string>>({});
+    const [inviteIds,setInviteIds]=useState<Record<string,string>>({});
+    const [inviteBusy,setInviteBusy]=useState(false);
+    const inviteLock=useRef(false);
+    const [session] = useState(currentSessionSignal)
+    const [favoriteView,setFavoriteView]=useState<'all'|'media'>('all');
     const [detailOpen, setDetailOpen] = useState(false)
+    const [groupTab,setGroupTab]=useState<'members'|'invite'|'settings'>('members')
     const [toolsOpen, setToolsOpen] = useState(false)
-    const [members, setMembers] = useState<CreatedRoomMember[]>([])
     const [memberQuery, setMemberQuery] = useState('')
+    const [renameDraft,setRenameDraft]=useState<string|null>(null);
+    const [renameFeedback,setRenameFeedback]=useState('');
     const [groupFeedback, setGroupFeedback] = useState('')
     const [mentionRequest, setMentionRequest] = useState<{id:number;text:string}|null>(null)
     const [roomError, setRoomError] = useState('')
     const [leaveBusy, setLeaveBusy] = useState(false)
     const [leaveConfirm, setLeaveConfirm] = useState(false)
-    const [membersLoading, setMembersLoading] = useState(false)
     const [replyTo, setReplyTo] = useState<ReplyReference | null>(null)
     const [callMode, setCallMode] = useState<"voice" | "video" | null>(null)
 
+    const chatId = chat?.id;
+    const chatKind = chat?.kind;
+    const chatName = chat?.name;
+    const history=useSelector((state:RootState)=>chatId?state.messages.historyByChat[chatId]:undefined);
+    const members=history?.roomMembers??[];
+    const membersLoading=Boolean(history?.loading);
+    const membersKnown=history?.roomMembers!==undefined;
+    const membersError=history?.roomMembersError;
+    const roomOwner=history?.roomOwner;
+    const reportedOwner=history?.roomReportedOwner;
+    const ownership=groupOwnership(currentUserId,history);
+    const allMessages=useSelector((state:RootState)=>state.messages.messages);
+    const knownGroup=useSelector((state:RootState)=>state.contacts.groups.some(g=>g.id.trim().toLowerCase()===chatName?.trim().toLowerCase()));
+    const displayMembers=chatKind==='group'?displayRoomRoster(members,currentUserId,knownGroup,roomOwner??reportedOwner):[];
+    const completeRoster=membersKnown && !membersLoading && !membersError && displayMembers.every(m=>m.source==='roster');
+    const rosterLabel=completeRoster?`${displayMembers.length} thành viên`:displayMembers.length?`${displayMembers.length} thành viên đã biết${membersError||membersLoading?' · chưa cập nhật':''}`:membersKnown?'Chưa xác định số thành viên':'Nhóm trò chuyện';
+    const observed=chatId&&chatKind==='group'?observedRoomSenders(allMessages,chatId,currentUserId,members).filter(name=>!displayMembers.some(member=>member.name.toLowerCase()===name.toLowerCase())):[];
+
     useEffect(() => {
-        if (!chat) return
-        void dispatch(chat.kind === 'group' ? fetchRoomChatHistory({username:chat.name,chatId:chat.id,page:1}) : fetchPeopleChatHistory({username: chat.name, chatId: chat.id, page: 1}))
-    }, [chat?.id, chat?.kind, chat?.name, dispatch])
+        if (!chatId || chatName === undefined || !isCurrentSession(session) || isHistoryUnsupported(chatKind === 'group' ? 'room' : 'people',chatName)) return
+        void dispatch(chatKind === 'group' ? fetchRoomChatHistory({username:chatName,chatId:chatId,page:1,force:true}) : fetchPeopleChatHistory({username: chatName, chatId: chatId, page: 1,force:true}))
+    }, [chatId, chatKind, chatName, dispatch, session])
 
     // Nhận tin mới qua SEND_CHAT. Đồng bộ dự phòng chỉ một lần/phút, KHÔNG gọi
     // thêm mỗi lần cửa sổ focus (Edge thường phát sinh rất nhiều focus events).
     useEffect(() => {
-        if (!chat) return;
+        if (!chatId || chatName === undefined || !isCurrentSession(session)) return;
         const refresh = () => {
-            if (isHistoryUnsupported(chat.kind === 'group' ? 'room' : 'people') ||
+            if (!isCurrentSession(session) || isHistoryUnsupported(chatKind === 'group' ? 'room' : 'people',chatName) ||
                 document.visibilityState !== 'visible' || !navigator.onLine || !document.hasFocus()) return;
-            void dispatch(chat.kind === 'group'
-                ? fetchRoomChatHistory({username: chat.name, chatId: chat.id, page: 1, force: true})
-                : fetchPeopleChatHistory({username: chat.name, chatId: chat.id, page: 1, force: true}));
+            void dispatch(chatKind === 'group'
+                ? fetchRoomChatHistory({username: chatName, chatId: chatId, page: 1, force: true})
+                : fetchPeopleChatHistory({username: chatName, chatId: chatId, page: 1, force: true}));
         };
         const interval = window.setInterval(refresh, HISTORY_REFRESH_MS);
         return () => window.clearInterval(interval);
-    }, [chat?.id, chat?.kind, chat?.name, dispatch]);
+    }, [chatId, chatKind, chatName, dispatch, session]);
+
+    useEffect(()=>{
+        if(!detailOpen)return;
+        const close=(event:KeyboardEvent)=>{if(event.key==='Escape')setDetailOpen(false);};
+        document.addEventListener('keydown',close);return()=>document.removeEventListener('keydown',close);
+    },[detailOpen]);
 
     const openDetails = async () => {
+        if (!isCurrentSession(session)) return;
         setDetailOpen(true);
         setRoomError('');
-        setMembers([]);
         setMemberQuery('');
         setGroupFeedback('');
         setLeaveConfirm(false);
-        if (chat?.kind === 'group') {
-            setMembersLoading(true);
-            try {
-                const {room} = await getRoomHistory(chat.name, 1);
-                setMembers(room.user);
-            } catch (error) {
-                setRoomError(readableGroupError(error));
-            } finally {
-                setMembersLoading(false);
-            }
+        if (chat?.kind === 'group' && !history?.loading && !isHistoryUnsupported('room',chat.name)) {
+            await dispatch(fetchRoomChatHistory({username:chat.name,chatId:chat.id,page:1,force:true}));
         }
     };
-    const copyGroupName = async () => {
+    const copyInvite = async (kind:'code'|'link') => {
         if (!chat || chat.kind !== 'group') return;
+        const value=kind==='code'?makeRoomInviteCode(chat.name):makeRoomInviteLink(chat.name,window.location.origin);
         try {
-            await navigator.clipboard.writeText(chat.name);
-            setGroupFeedback('Đã sao chép tên nhóm. Người khác có thể nhập tên này ở mục Tham gia nhóm.');
-        } catch {
-            setGroupFeedback('Không sao chép được. Bạn có thể chọn và sao chép tên phòng ở phía trên.');
-        }
+            await navigator.clipboard.writeText(value);
+            setGroupFeedback(kind==='code'?'Đã sao chép mã mời.':'Đã sao chép liên kết mời.');
+        } catch { setGroupFeedback('Không sao chép được. Hãy chọn và sao chép nội dung trong ô bên dưới.'); }
     };
-    const filteredMembers = members.filter(member => normalizeSearch(member.name).includes(normalizeSearch(memberQuery)));
+    const inviteFriends=eligibleInviteFriends(friends,currentUserId,displayMembers);
+    const sendInvitations=async()=>{
+        if(!chat || chat.kind!=='group'||inviteLock.current||!isCurrentSession(session))return;
+        const roomName=chat.name;
+        const recipients=inviteFriends.filter(friend=>inviteSelected.includes(friend.id)&&!Object.hasOwn(inviteResults,friend.id));
+        if(!recipients.length)return;
+        inviteLock.current=true;setInviteBusy(true);
+        try {
+            for(const friend of recipients){
+                if(!isCurrentSession(session)||!store.getState().contacts.groups.some(g=>g.id.trim().toLowerCase()===roomName.trim().toLowerCase()))break;
+                if(!store.getState().contacts.friends.some(f=>f.id===friend.id))continue;
+                const content=makeRoomInviteMessage(roomName),sentAt=new Date().toISOString(),id=`local:${crypto.randomUUID()}`;
+                const known=store.getState().messages.messages.filter(m=>m.chatId===friend.id).map(m=>m.id);
+                dispatch(addMessage({id,chatId:friend.id,senderId:currentUserId,senderName:currentUserId,recipientId:friend.id,content,createdAt:sentAt,orderAt:sentAt,type:0,sendStatus:'pending',knownServerIds:known.filter(v=>! /^(local|live|ack|unverified):/.test(v))}));
+                setInviteIds(previous=>({...previous,[friend.id]:id}));
+                let result='';
+                try {
+                    const message=await peopleChatService.sendMessage(currentUserId,friend.id,content,known);
+                    if(!isCurrentSession(session))break;
+                    if(!message)throw new UnconfirmedSendError('Máy chủ chưa xác nhận lời mời.');
+                    dispatch(replaceMessage({id,message:{...message,chatId:friend.id,orderAt:sentAt,sendStatus:'confirmed'}}));
+                    result='Máy chủ đã xác nhận tin mời';
+                } catch(error){
+                    if(!isCurrentSession(session))break;
+                    const uncertain=error instanceof UnconfirmedSendError;
+                    dispatch(setMessageStatus({chatId:friend.id,id,status:uncertain?'unconfirmed':'failed'}));
+                    result=uncertain?'Chưa có ACK — kiểm tra hội thoại':'Gửi thất bại — kiểm tra hội thoại';
+                    if(uncertain)void dispatch(fetchPeopleChatHistory({username:friend.id,chatId:friend.id,page:1,force:true}));
+                }
+                setInviteResults(previous=>({...previous,[friend.id]:result}));
+            }
+            if(isCurrentSession(session)){setInviteSelected([]);onMessageSent?.();}
+        } finally{inviteLock.current=false;setInviteBusy(false);}
+    };
+    const filteredMembers = displayMembers.filter(member => normalizeSearch(member.name).includes(normalizeSearch(memberQuery)));
     const handleLeave = async () => {
-        if (!chat || chat.kind !== 'group' || leaveBusy || !leaveConfirm) return;
+        if (!isCurrentSession(session) || !chat || chat.kind !== 'group' || leaveBusy || !leaveConfirm || ownership!=='non_owner' || !onLeaveRoom) return;
         setLeaveBusy(true);
         setRoomError('');
         try {
-            await leaveRoom(chat.name);
+            await onLeaveRoom(chat.name);
             setDetailOpen(false);
             setLeaveConfirm(false);
-            onRoomLeft?.(chat.name);
         } catch (error) {
             setRoomError(readableGroupError(error));
         } finally {
@@ -123,67 +195,116 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
         )
     }
 
-    return (<main className="chat-window">
+    return (<main className={`chat-window${favoriteMode?" favorite-chat-window":""}`}>
             <header className="chat-window-header">
+                {onBack && <button type="button" className="chat-circle-btn lyra-mobile-back" aria-label="Quay lại danh sách" onClick={onBack}><i className="bi bi-chevron-left" /></button>}
                 <div className="chat-avatar" style={{ backgroundColor: chat.avatarColor }}>
                     {chat.avatar}
                     {chat.kind !== 'group' && chat.online === true && <i className="online-dot" />}
                 </div>
 
                 <div className="chat-header-info">
-                    <h2>{chat.name}</h2>
-                    <span>{chat.kind === 'group' ? 'Nhóm trò chuyện' : chat.online === true ? 'Đang hoạt động' : chat.online === false ? 'Ngoại tuyến' : 'Chưa rõ trạng thái'}</span>
+                    <h2>{chat.displayName??chat.name} {favoriteMode && <i className="bi bi-star-fill favorite-gold"/>}</h2>
+                    <span className={chat.kind!=='group' && chat.online===true ? "lyra-presence-online" : undefined}>{chat.kind === 'group' ? rosterLabel : chat.online === true ? 'Đang hoạt động' : chat.online === false ? 'Máy chủ báo ngoại tuyến' : 'Chưa rõ trạng thái'}</span>
+                    {chat.kind === 'people' && chat.recentIncomingAt !== undefined && chat.online !== true && <small title="Đã nhận tin realtime gần đây; không thay thế kết quả API online">Vừa nhận tin · trạng thái có thể khác thực tế</small>}
                     {chat.kind === 'people' && presenceError && <small role="status" title={presenceError} style={{color:'#b45309',fontSize:'11px'}}>Không kiểm tra được: {presenceError}</small>}
                 </div>
                 <div className="chat-header-actions">
-                    <button type="button" className="chat-circle-btn lyra-bell-button" title="Thông báo" aria-label={`Thông báo${unreadCount ? `: ${unreadCount} tin chưa đọc` : ""}`} onClick={onOpenNotifications}><i className="bi bi-bell" />{unreadCount > 0 && <span className="lyra-bell-dot"/>}</button>
-                    <button type="button" className="chat-tools-trigger" title="Tìm kiếm và công cụ tin nhắn" aria-label="Tìm kiếm và công cụ tin nhắn" aria-expanded={toolsOpen} onClick={() => setToolsOpen(old => !old)}><i className="bi bi-search" /></button>
-                    <button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => setCallMode("voice")}><i className="bi bi-telephone" /></button>
+                    {chat.kind!=='group' && <><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => setCallMode("voice")}><i className="bi bi-telephone" /></button>
                     <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" onClick={() => setCallMode("video")}><i className="bi bi-camera-video" /></button>
+                    </>}
+                    <button type="button" className="chat-tools-trigger" title="Tìm kiếm và công cụ tin nhắn" aria-label="Tìm kiếm và công cụ tin nhắn" aria-expanded={toolsOpen} onClick={() => setToolsOpen(old => !old)}><i className="bi bi-search" /></button>
                     <button type="button" className="chat-circle-btn" title="Thông tin" aria-label="Thông tin" onClick={() => { void openDetails(); }}><i className="bi bi-info-circle" /></button>
-                    <button type="button" className="chat-profile-btn" onClick={() => { void openDetails(); }}><i className="bi bi-person-circle" /> <span>{chat.kind === "group" ? "Thông tin nhóm" : "Xem trang cá nhân"}</span></button>
+                    <details className="lyra-header-more" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
+                      <summary className="chat-circle-btn" aria-label="Thêm tùy chọn" title="Thêm tùy chọn"><i className="bi bi-three-dots" /></summary>
+                      <div className="lyra-header-menu" onClick={e=>{if((e.target as HTMLElement).closest('button:not(:disabled)')) e.currentTarget.parentElement?.removeAttribute('open');}}>
+                    {onToggleFavorite && <button type="button" className="chat-circle-btn" onClick={onToggleFavorite}><i className={`bi bi-star${isFavorite?"-fill":""}`}/> {isFavorite?"Bỏ yêu thích":"Thêm vào yêu thích"}</button>}
+                    {onOpenApiLog && <button type="button" className="chat-circle-btn" title="Nhật ký API" aria-label="Nhật ký API" onClick={onOpenApiLog}><i className="bi bi-file-earmark-text" /> Nhật ký API</button>}
+                    {chat.kind === 'people' && onCheckPresence && <button type="button" className="chat-circle-btn" title="Cập nhật trạng thái hoạt động" aria-label="Cập nhật trạng thái hoạt động" disabled={presenceChecking} onClick={() => void onCheckPresence(chat.id)}><i className="bi bi-arrow-clockwise" /> Cập nhật trạng thái</button>}
+                    <button type="button" className="chat-circle-btn lyra-bell-button" title="Thông báo" aria-label={`Thông báo${unreadCount ? `: ${unreadCount} tin chưa đọc` : ""}`} onClick={onOpenNotifications}><i className="bi bi-bell" />{unreadCount > 0 && <span className="lyra-bell-dot"/>} Thông báo</button>
+                      </div>
+                    </details>
                 </div>
             </header>
 
             {detailOpen && <div className="lyra-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setDetailOpen(false) }}>
-                <section className="lyra-detail-card" role="dialog" aria-modal="true" aria-label={chat.kind === "group" ? "Thông tin nhóm" : "Thông tin trang cá nhân"}>
+                <section className={`lyra-detail-card${chat.kind==='group'?' lyra-group-detail-card':''}`} role="dialog" aria-modal="true" aria-label={chat.kind === "group" ? "Thông tin nhóm" : "Thông tin trang cá nhân"}>
+                    {chat.kind==='group'?<div className="lyra-group-dialog-header"><span className="lyra-group-member-avatar">{chat.avatar}</span><div><h2>{chat.displayName??chat.name}</h2><small>{rosterLabel}</small></div><button className="lyra-icon-close" onClick={()=>setDetailOpen(false)} aria-label="Đóng thông tin nhóm"><i className="bi bi-x-lg" /></button></div>:<>
                     <button className="lyra-icon-close" onClick={() => setDetailOpen(false)} aria-label="Đóng"><i className="bi bi-x-lg" /></button>
                     <div className="lyra-detail-cover" />
                     <div className="lyra-detail-avatar" style={{background:chat.avatarColor}}>{chat.avatar}</div>
-                    <h2>{chat.name}</h2><span className="lyra-detail-status">{chat.kind === "group" ? "Nhóm trò chuyện" : chat.online === true ? "Đang hoạt động" : chat.online === false ? "Ngoại tuyến" : "Chưa rõ trạng thái"}</span>
-                    <div className="lyra-detail-info"><i className="bi bi-at" /><div><small>{chat.kind === "group" ? "Tên phòng" : "Tên tài khoản"}</small><strong>{chat.name}</strong></div></div>
+                    <h2>{chat.displayName??chat.name}</h2><span className="lyra-detail-status">{chat.online === true ? "Đang hoạt động" : chat.online === false ? "Máy chủ báo ngoại tuyến" : "Chưa rõ trạng thái"}</span>
+                    <div className="lyra-detail-info"><i className="bi bi-at" /><div><small>Tên tài khoản</small><strong>{chat.name}</strong></div></div>
                     <div className="lyra-detail-info"><i className="bi bi-shield-check" /><div><small>Thông tin tài khoản</small><span>Hồ sơ chỉ hiển thị dữ liệu máy chủ cung cấp</span></div></div>
+                    </>}
                     {chat.kind === 'group' && <section className="lyra-group-members">
+                        <div className="lyra-group-tabs" aria-label="Nội dung nhóm">
+                            {([['members','Thành viên','people'],['invite','Mời bạn bè','person-plus'],['settings','Quản lý','gear']] as const).map(([tab,label,icon])=><button type="button" key={tab} aria-pressed={groupTab===tab} onClick={()=>setGroupTab(tab)}><i className={`bi bi-${icon}`} /> {label}</button>)}
+                        </div>
+                        <div className="lyra-group-tab-content">
+                        {groupTab==='members' && <>
                         <div className="lyra-group-detail-heading">
-                            <h3>Thành viên {membersLoading ? '' : `(${members.length})`}</h3>
+                            <h3>Thành viên {displayMembers.length ? `(${displayMembers.length}${!completeRoster?' · đã biết':''})` : ''}</h3>
                             <button type="button" disabled={membersLoading} onClick={() => { void openDetails(); }}>
                                 <i className="bi bi-arrow-clockwise" /> Làm mới
                             </button>
                         </div>
                         {membersLoading && <p className="lyra-small-note" role="status">Đang tải thành viên từ máy chủ...</p>}
-                        {!membersLoading && !roomError && members.length === 0 && <p className="lyra-small-note">Chưa có dữ liệu thành viên.</p>}
-                        <div className="lyra-group-invitation">
-                            <button type="button" onClick={() => {void copyGroupName();}}><i className="bi bi-clipboard" /> Sao chép tên nhóm để mời</button>
-                            <small>Mời bằng tên phòng có sẵn của API, không tạo link hoặc API thêm người giả.</small>
-                        </div>
-                        {groupFeedback && <p className="lyra-small-note" role="status">{groupFeedback}</p>}
-                        <label className="lyra-group-member-search"><i className="bi bi-search" aria-hidden="true" />
+                        {!membersLoading && membersError && <p className="lyra-small-note" role="status">{membersKnown ? 'Danh sách đã tải trước đó; chưa cập nhật được.' : 'Chưa xác định số thành viên: máy chủ chưa cung cấp danh sách.'}</p>}
+                        {!membersLoading && !membersError && !membersKnown && <p className="lyra-small-note">Chưa có dữ liệu thành viên.</p>}
+                        {displayMembers.some(m=>m.source!=='roster')&&<p className="lyra-small-note">Danh sách API thiếu thông tin; bổ sung tài khoản đã xác nhận tham gia và trưởng nhóm do máy chủ báo. Số lượng có thể chưa đầy đủ.</p>}
+                        {(membersKnown||displayMembers.length>0) && <><label className="lyra-group-member-search"><i className="bi bi-search" aria-hidden="true" />
                             <input type="search" value={memberQuery} onChange={event => setMemberQuery(event.target.value)} placeholder="Tìm thành viên..." aria-label="Tìm thành viên nhóm" />
                         </label>
                         <div className="lyra-group-member-list">
-                            {filteredMembers.map(member => <div key={member.id} className="lyra-group-member">
+                            {filteredMembers.map(member => <div key={member.name.toLowerCase()} className="lyra-group-member">
                                 <span className="lyra-group-member-avatar">{member.name.slice(0, 2).toUpperCase()}</span>
-                                <span>{member.name}</span>
-                                <button type="button" className="lyra-group-mention" title={`Nhắc ${member.name} trong tin nhắn`} onClick={() => {
+                                <span>{member.name}{member.isSelf?' (Bạn)':''}<small className={member.isOwner?'lyra-room-owner-label':undefined}>{member.isOwner?'♛ Trưởng nhóm': 'Thành viên · chức vụ chưa được API cung cấp'}{member.source==='membership'?' · theo danh sách nhóm':member.source==='owner'?' · theo thông tin chủ phòng':''}</small></span>
+                                {!member.isSelf&&<button type="button" className="lyra-group-mention" title={`Nhắc ${member.name} trong tin nhắn`} onClick={() => {
                                     setMentionRequest({id:Date.now(), text:`@${member.name} `});
                                     setDetailOpen(false);
-                                }}><i className="bi bi-at" /> Nhắc tên</button>
+                                }}><i className="bi bi-at" /> Nhắc tên</button>}
                             </div>)}
                         </div>
-                        {!membersLoading && !roomError && members.length > 0 && filteredMembers.length === 0 && <p className="lyra-small-note">Không tìm thấy thành viên.</p>}
-                        {roomError && <p role="alert" className="login-error">{roomError}</p>}
-                        {!leaveConfirm ? (
-                            <button type="button" className="lyra-group-leave-trigger" onClick={() => { setRoomError(''); setLeaveConfirm(true); }}>
+                        {!membersLoading && displayMembers.length > 0 && filteredMembers.length === 0 && <p className="lyra-small-note">Không tìm thấy thành viên.</p>}</>}
+
+                        {observed.length>0 && <div className="lyra-observed-roster"><h3>Người đã nhắn trong nhóm ({observed.length})</h3><p>Không phải danh sách thành viên hiện tại.</p>{observed.map(name=><div className="lyra-group-member" key={name}><span className="lyra-group-member-avatar">{name.slice(0,2).toUpperCase()}</span><span>{name}</span></div>)}</div>}
+                        </>}
+                        {groupTab==='invite' && <>
+                        <div className="lyra-group-invitation">
+                            <h3>Mời vào nhóm</h3>
+                            <label>Mã mời<input readOnly value={makeRoomInviteCode(chat.name)} onFocus={e=>e.target.select()} aria-label="Mã mời nhóm" /></label>
+                            <button type="button" onClick={()=>void copyInvite('code')}><i className="bi bi-clipboard" /> Sao chép mã mời</button>
+                            <label>Liên kết mời<input readOnly value={makeRoomInviteLink(chat.name,window.location.origin)} onFocus={e=>e.target.select()} aria-label="Liên kết mời nhóm" /></label>
+                            <button type="button" onClick={()=>void copyInvite('link')}><i className="bi bi-link-45deg" /> Sao chép liên kết</button>
+                            <small>Mã/link chỉ chứa tên phòng, không phải mã cấp quyền. Link localhost chỉ dùng trên cùng máy; bạn bè ở máy khác có thể dán mã vào mục Tham gia nhóm.</small>
+                            <h3>Mời bạn bè</h3>
+                            <input type="search" value={inviteQuery} onChange={e=>setInviteQuery(e.target.value)} placeholder="Tìm bạn bè..." aria-label="Tìm bạn bè để mời" />
+                            <div className="lyra-invite-friends">
+                                {inviteFriends.filter(f=>normalizeSearch(f.name).includes(normalizeSearch(inviteQuery))).map(f=><label key={f.id} className="lyra-invite-friend"><input type="checkbox" checked={inviteSelected.includes(f.id)} disabled={inviteBusy||Object.hasOwn(inviteResults,f.id)} onChange={e=>setInviteSelected(old=>e.target.checked?[...old,f.id]:old.filter(id=>id!==f.id))}/><span>{f.name}</span>{Object.hasOwn(inviteResults,f.id)&&<small role="status">{hasLinkedServerHistory(allMessages,f.id,inviteIds[f.id]??null)?'Có lời mời trong lịch sử máy chủ · chưa có ACK':inviteResults[f.id]}</small>}</label>)}
+                                {!inviteFriends.some(f=>normalizeSearch(f.name).includes(normalizeSearch(inviteQuery)))&&<small>Không có bạn bè phù hợp.</small>}
+                            </div>
+                            <button type="button" disabled={inviteBusy||!inviteFriends.some(f=>inviteSelected.includes(f.id)&&!Object.hasOwn(inviteResults,f.id))} onClick={()=>void sendInvitations()}><i className="bi bi-send" /> {inviteBusy?'Đang gửi lời mời...':`Gửi lời mời (${inviteFriends.filter(f=>inviteSelected.includes(f.id)&&!Object.hasOwn(inviteResults,f.id)).length})`}</button>
+                            <small>Gửi tin nhắn riêng; bạn bè cần tự xác nhận tham gia. Không tự gửi lại lời mời chưa có ACK.</small>
+                        </div>
+                        {groupFeedback && <p className="lyra-small-note" role="status">{groupFeedback}</p>}
+                        </>}
+                        {groupTab==='settings' && <>
+                        <h3>Quản lý nhóm</h3><p className="lyra-small-note">Tên phòng trên máy chủ: {chat.name}</p>
+                        <div className="lyra-group-rename">
+                            <strong>Tên hiển thị nhóm</strong>
+                            <p>{chat.displayName??chat.name}</p>
+                            {renameDraft===null?<button type="button" disabled={!onRenameGroup||!knownGroup} onClick={()=>{setRenameDraft(chat.displayName??chat.name);setRenameFeedback('');}}><i className="bi bi-pencil-square"/> Đổi tên hiển thị</button>:<>
+                                <input aria-label="Tên hiển thị mới" value={renameDraft} maxLength={80} onChange={e=>setRenameDraft(e.target.value)}/>
+                                <div className="lyra-group-rename-actions"><button type="button" onClick={()=>{setRenameDraft(null);setRenameFeedback('');}}>Hủy</button><button type="button" onClick={()=>setRenameDraft(chat.name)}>Tên gốc</button><button type="button" disabled={!renameDraft.trim()} onClick={()=>{try{onRenameGroup?.(chat.name,renameDraft);setRenameDraft(null);setRenameFeedback('Đã lưu tên hiển thị trên thiết bị này.');}catch(error){setRenameFeedback(readableGroupError(error));}}}>Lưu</button></div>
+                            </>}
+                            <small>Chỉ đổi tên hiển thị cho tài khoản này trên trình duyệt. API chưa hỗ trợ đổi tên chung; mã mời và lịch sử vẫn dùng tên phòng gốc.</small>
+                            {renameFeedback&&<p role="status">{renameFeedback}</p>}
+                        </div>
+                        <GroupRoleOverview owner={roomOwner} reportedOwner={reportedOwner} ownership={ownership} loading={membersLoading} onRefresh={()=>{void openDetails();}}/>
+                        {roomError && roomError!==history?.error && <p role="alert" className="login-error">{roomError}</p>}
+                        {ownership==='owner' ? <p className="lyra-small-note">Trưởng nhóm phải chuyển quyền trước khi rời. Máy chủ chưa hỗ trợ chuyển quyền.</p> : ownership==='unknown' ? <p className="lyra-small-note">Cần xác minh trưởng nhóm trước khi rời.</p> : !leaveConfirm ? (
+                            <button type="button" className="lyra-group-leave-trigger" disabled={inviteBusy || !onLeaveRoom} onClick={() => { setRoomError(''); setLeaveConfirm(true); }}>
                                 <i className="bi bi-box-arrow-right" /> Rời nhóm
                             </button>
                         ) : (
@@ -198,7 +319,8 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
                                 </div>
                             </div>
                         )}
-                        <p className="lyra-small-note">Nếu bạn là chủ phòng, máy chủ có thể từ chối yêu cầu rời nhóm.</p>
+                        </>}
+                        </div>
                     </section>}
                     <button className="lyra-main-action" onClick={() => setDetailOpen(false)}><i className="bi bi-chat-dots" /> Quay lại trò chuyện</button>
                 </section>
@@ -213,19 +335,23 @@ export default function ChatWindow({chat, currentUserId, onMessageSent, onRoomLe
                 </section>
             </div>}
 
+            {favoriteMode && <div className="favorite-tabs"><button className={favoriteView==='all'?'active':''} onClick={()=>setFavoriteView('all')}><i className="bi bi-chat-dots"/> Cuộc trò chuyện</button>{chat.kind==='group'&&<button onClick={()=>{setGroupTab('members');void openDetails();}}><i className="bi bi-people"/> Thành viên</button>}<button className={favoriteView==='media'?'active':''} onClick={()=>setFavoriteView('media')}><i className="bi bi-paperclip"/> Tệp tin</button></div>}
             <MessageList
-                key={`${currentUserId}:${chat.id}`}
+                key={`history:${currentUserId}:${chat.id}`}
                 chatId={chat.id}
                 currentUserId={currentUserId}
                 username={chat.name}
+                messagePreferences={messagePreferences}
+                onMessagePreferences={onMessagePreferences}
                 isPeopleChat={chat.kind === 'people'}
                 onReply={setReplyTo}
+                requestedView={favoriteMode?favoriteView:undefined}
                 toolsOpen={toolsOpen}
                 onCloseTools={() => setToolsOpen(false)}
             />
 
             <MessageInput
-                key={`${currentUserId}:${chat.id}`}
+                key={`composer:${currentUserId}:${chat.id}`}
                 chatId={chat.id}
                 currentUserId={currentUserId}
                 isGroup={chat.kind === 'group'}

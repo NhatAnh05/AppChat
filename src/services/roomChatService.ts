@@ -1,86 +1,139 @@
+import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 /** Group-related authenticated WebSocket operations. No success is invented on timeout. */
-import { ensureLoginConnection } from './loginService.ts';
+import { getAuthenticatedUsername } from './loginService.ts';
 import { websocketService, type WebSocketMessage } from './websocket.ts';
 import { normalizeRoomName, parseJoinRoomResponse, parseLeaveRoomResponse,
   parseRoomHistoryResponse, parseRoomSendResponse, makeRoomHistoryRequest,
-  makeRoomMessageRequest, type RoomDetails } from './roomChatProtocol.ts';
+  makeRoomMessageRequest, type RoomDetails, type RoomHistoryDetails, type RoomHistoryFailure } from './roomChatProtocol.ts';
 import type { ChatMessage } from '../types/chat.ts';
 import { requestChatHistory } from './chatHistoryTransport.ts';
+import { ensureCorrelatedConnection, quarantineResponse, UnconfirmedSendError, enqueueAuthenticatedRequest } from './requestCorrelation.ts';
 import { enqueueChatSend } from './chatSendQueue.ts';
 
-type Options={timeoutMs?:number;signal?:AbortSignal};
+type Options={fallbackOnTimeout?:boolean;fallbackOnMalformed?:boolean;timeoutMs?:number;signal?:AbortSignal;knownMessageIds?:readonly string[]};
+const groupAcknowledged = new WeakMap<WebSocket, Set<string>>();
 const TIMEOUT=10000;
-// Responses do not carry client request IDs. Serialize requests sharing an event.
-const queues=new Map<string,Promise<unknown>>();
-function serialize<T>(event:string,action:()=>Promise<T>):Promise<T>{
-  const previous=queues.get(event)??Promise.resolve();
-  const run=previous.catch(()=>undefined).then(action);
-  queues.set(event,run.then(()=>undefined,()=>undefined));return run;
+const GROUP_ACK_TIMEOUT=4000;
+export class RoomHistoryReadError extends Error {
+  readonly members: RoomHistoryFailure['members'];
+  constructor(failure:RoomHistoryFailure) { super(failure.message); this.members=failure.members; }
 }
+function sameRoomName(left:string,right:string):boolean {
+  return left.trim().toLocaleLowerCase('vi')===right.trim().toLocaleLowerCase('vi');
+}
+const roomHistoryRequests = new Map<string,Set<AbortController>>();
+function cancelRoomHistory(name:string):void {
+  for(const controller of roomHistoryRequests.get(name.trim().toLowerCase())??[]) controller.abort();
+}
+// Responses do not carry client request IDs. Serialize requests sharing an event.
 async function request<T>(event:string,payload:object,interpret:(frame:WebSocketMessage)=>T|null,options:Options={}):Promise<T>{
   if(options.signal?.aborted)throw new Error('Đã hủy thao tác.');
-  await ensureLoginConnection();
+  const session=currentSessionSignal();
+  const channel = event === 'SEND_CHAT' ? 'send' : 'room-membership';
+  await ensureCorrelatedConnection(session,channel);
+  assertCurrentSession(session);
   if(options.signal?.aborted)throw new Error('Đã hủy thao tác.');
   const socket=websocketService.getSocket();
   if(!socket||!websocketService.isAuthenticated())throw new Error('Cần đăng nhập trước khi thao tác nhóm.');
   return new Promise<T>((resolve,reject)=>{
     let ended=false;
     let offMsg=()=>{};let offStatus=()=>{};
-    const cleanup=()=>{clearTimeout(timer);offMsg();offStatus();options.signal?.removeEventListener('abort',abort)};
+    const cleanup=()=>{clearTimeout(timer);offMsg();offStatus();options.signal?.removeEventListener('abort',abort);session.removeEventListener('abort',abort)};
     const fail=(e:Error)=>{if(ended)return;ended=true;cleanup();reject(e)};
     const succeed=(value:T)=>{if(ended)return;ended=true;cleanup();resolve(value)};
-    const abort=()=>fail(new Error('Đã hủy thao tác.'));
-    const timer=setTimeout(()=>fail(new Error(`Máy chủ chưa xác nhận ${event}.`)),options.timeoutMs??TIMEOUT);
+    let sent=false;
+    const abort=()=>{if(sent)quarantineResponse(socket,channel);fail(new Error('Đã hủy thao tác.'));};
+    const timer=setTimeout(()=>{quarantineResponse(socket,channel);if(event==='SEND_CHAT')websocketService.diagnostic('SEND_CHAT','ack-timeout');fail(event==='SEND_CHAT' ? new UnconfirmedSendError('Máy chủ chưa xác nhận tin nhóm. Kiểm tra lịch sử trước khi gửi lại.') : new Error(`Máy chủ chưa xác nhận ${event}.`));},options.timeoutMs??(event==='SEND_CHAT'?GROUP_ACK_TIMEOUT:TIMEOUT));
     offMsg=websocketService.on(event,frame=>{
       if(websocketService.getSocket()!==socket||!websocketService.isAuthenticated()){
         fail(new Error('Phiên đăng nhập đã thay đổi.'));return;
       }
       try{const result=interpret(frame);if(result!==null)succeed(result)}catch(e){fail(e instanceof Error?e:new Error('Phản hồi không hợp lệ.'))}
     });
-    offStatus=websocketService.onStatus(s=>{if(s==='DISCONNECTED'||s==='ERROR')fail(new Error('Mất kết nối WebSocket.'))});
+    offStatus=websocketService.onStatus(s=>{if(s==='DISCONNECTED'||s==='ERROR'){if(sent)quarantineResponse(socket,channel);fail(event==='SEND_CHAT' && sent ? new UnconfirmedSendError('Mất kết nối khi gửi tin nhóm. Kiểm tra lịch sử trước khi gửi lại.') : new Error('Mất kết nối WebSocket.'));}});
+    session.addEventListener('abort',abort,{once:true});
     options.signal?.addEventListener('abort',abort,{once:true});
-    if(options.signal?.aborted){abort();return}
-    try{websocketService.send(event,payload)}catch(e){fail(e instanceof Error?e:new Error('Không gửi được yêu cầu.'))}
+    if(options.signal?.aborted||session.aborted){abort();return}
+    try{sent=true;websocketService.send(event,payload)}catch(e){fail(e instanceof Error?e:new Error('Không gửi được yêu cầu.'))}
   });
 }
 export async function joinRoom(rawName:string,options:Options={}):Promise<RoomDetails>{
   const name=normalizeRoomName(rawName);
-  return serialize('JOIN_ROOM',()=>request('JOIN_ROOM',{name},frame=>{
+  return enqueueAuthenticatedRequest(()=>request('JOIN_ROOM',{name},frame=>{
     const result=parseJoinRoomResponse(frame);if(!result)return null;
     if(result.status==='error')throw new Error(result.message);
-    return result.room.name.toLowerCase()===name.toLowerCase()?result.room:null;
+    return sameRoomName(result.room.name,name)?result.room:null;
   },options));
 }
 export async function leaveRoom(rawName:string,options:Options={}):Promise<void>{
   const name=normalizeRoomName(rawName);
-  return serialize('OUT_ROOM',()=>request('OUT_ROOM',{name},frame=>{
+  // Cancel outstanding room reads before queueing the mutation; membership/data
+  // is removed only after ACK. A failed leave can reload history normally.
+  cancelRoomHistory(name);
+  return enqueueAuthenticatedRequest(()=>request('OUT_ROOM',{name},frame=>{
     // Một số phản hồi có tên phòng, một số chỉ có data.mes.
     // Nếu server có tên phòng, bỏ qua phản hồi của phòng khác.
     const receivedName = frame.data && typeof frame.data === 'object' && 'name' in frame.data
       ? (frame.data as {name?:unknown}).name : undefined;
-    if (typeof receivedName === 'string' && receivedName.toLowerCase() !== name.toLowerCase()) return null;
+    if (typeof receivedName === 'string' && !sameRoomName(receivedName,name)) return null;
     const result=parseLeaveRoomResponse(frame);if(!result)return null;
     if(result.status==='error')throw new Error(result.message);
     return true;
-  },options).then(()=>undefined));
+  },options).then(()=>{cancelRoomHistory(name);}));
 }
 /** Lịch sử cá nhân và nhóm chia sẻ đúng một hàng đợi vì server dùng cùng event. */
-export async function getRoomHistory(rawName:string,page=1,options:Options={}):Promise<{room:RoomDetails;messages:ChatMessage[]}>{
+export async function getRoomHistory(rawName:string,page=1,options:Options={}):Promise<{room:RoomHistoryDetails;messages:ChatMessage[];membersError?:string}>{
   const name=normalizeRoomName(rawName);
   makeRoomHistoryRequest(name,page); // Kiểm tra số trang trước khi gửi.
-  const frame=await requestChatHistory(name,page,'room',options.timeoutMs??TIMEOUT,options.signal);
-  const result=parseRoomHistoryResponse(frame,name);
-  if(!result) throw new Error('Máy chủ trả dữ liệu lịch sử nhóm không đúng định dạng.');
-  if(result.status==='error') throw new Error(result.message);
-  return {room:result.room,messages:result.messages};
+  const session=currentSessionSignal();
+  const controller=new AbortController();
+  const key=name.toLowerCase();
+  const requests=roomHistoryRequests.get(key)??new Set<AbortController>();
+  requests.add(controller);roomHistoryRequests.set(key,requests);
+  const abort=()=>controller.abort();
+  options.signal?.addEventListener('abort',abort,{once:true});
+  session.addEventListener('abort',abort,{once:true});
+  if(options.signal?.aborted||session.aborted)abort();
+  try {
+    const frame=await requestChatHistory(name,page,'room',options.timeoutMs??TIMEOUT,controller.signal,options.fallbackOnTimeout??true,options.fallbackOnMalformed??true);
+    assertCurrentSession(session);
+    if(controller.signal.aborted)throw new Error('Đã hủy tải lịch sử nhóm.');
+    const result=parseRoomHistoryResponse(frame,name);
+    if(!result) {websocketService.diagnostic('GET_ROOM_CHAT_MES','room-history-data');throw new Error('Máy chủ trả dữ liệu lịch sử nhóm không đúng định dạng.');}
+    if(result.status==='error') {websocketService.diagnostic('GET_ROOM_CHAT_MES',result.diagnostic);
+      if(result.rowsShape) websocketService.diagnostic('GET_ROOM_CHAT_MES',result.rowsShape);
+      throw new RoomHistoryReadError(result);}
+    websocketService.diagnostic('GET_ROOM_CHAT_MES',result.membersError?'room-history-members':'room-history-ok');
+    return {room:result.room,messages:result.messages,membersError:result.membersError};
+  } finally {
+    requests.delete(controller);if(!requests.size && roomHistoryRequests.get(key)===requests)roomHistoryRequests.delete(key);
+    options.signal?.removeEventListener('abort',abort);session.removeEventListener('abort',abort);
+  }
 }
 export async function sendRoomMessage(rawName:string,content:string,options:Options={}):Promise<ChatMessage>{
   const name=normalizeRoomName(rawName);
   const payload=makeRoomMessageRequest(name,content).data.data;
-  return enqueueChatSend(()=>serialize('SEND_CHAT',()=>request('SEND_CHAT',payload,frame=>{
+  const session=currentSessionSignal();
+  return enqueueChatSend(()=>{assertCurrentSession(session);return request('SEND_CHAT',payload,frame=>{
+    if(frame.status==='error') {
+      const outer=frame.data as {type?:unknown;to?:unknown;name?:unknown;data?:{type?:unknown;to?:unknown;name?:unknown}}|null;
+      const row=outer?.data??outer;
+      if(row?.type===0||row?.type==='0'||row?.type==='people'||typeof row?.to==='string'&&row.to.trim().toLowerCase()!==name.toLowerCase()||typeof row?.name==='string'&&row.name.trim().toLowerCase()!==getAuthenticatedUsername()?.trim().toLowerCase())return null;
+    }
     const result=parseRoomSendResponse(frame,name,content);
-    if(!result)return null;
+    if(!result){if(frame.status==='success')websocketService.diagnostic('SEND_CHAT','ack-incomplete');return null;}
     if(result.status==='error')throw new Error(result.message);
-    return result.message;
-  },options)));
+    const user=getAuthenticatedUsername();
+    if(!user || result.message.senderId.toLowerCase()!==user.toLowerCase())return null;
+    const socket=websocketService.getSocket();
+    const id=result.message.id;
+    if (socket && !id.startsWith('live:')) {
+      const seen=groupAcknowledged.get(socket)??new Set<string>();
+      const scopedId=JSON.stringify([name.toLowerCase(),id]);
+      if (seen.has(scopedId) || options.knownMessageIds?.includes(id)) return null;
+      seen.add(scopedId);groupAcknowledged.set(socket,seen);
+    }
+    websocketService.diagnostic('SEND_CHAT','ack-matched');
+    return {...result.message, id:id.startsWith('live:') ? id.replace('live:','ack:') : id, sendStatus:'confirmed' as const};
+  },options);});
 }

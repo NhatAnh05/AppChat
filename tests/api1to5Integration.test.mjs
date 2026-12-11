@@ -63,7 +63,7 @@ test('API 5 GET_USER_LIST is sent only after LOGIN, returns friends and rooms',a
   const waiting=contactService.getUserList();
   await tick();
   assert.equal(MockSocket.all.length,before);
-  assert.deepEqual(socket.sent.at(-1),{action:'onchat',data:{event:'GET_USER_LIST',data:{}}});
+  assert.deepEqual(socket.sent.at(-1),{action:'onchat',data:{event:'GET_USER_LIST'}});
   socket.receive({event:'SEND_CHAT',status:'success',data:[]});
   socket.receive({event:'GET_USER_LIST',status:'success',data:[{name:'alice',type:0,actionTime:'2026-11-16'},{name:'team',type:1,actionTime:''}]});
   assert.deepEqual(await waiting,[{name:'alice',type:0,actionTime:'2026-11-16'},{name:'team',type:1,actionTime:''}]);
@@ -104,6 +104,22 @@ test('API 4 LOGOUT sends no extra data, clears session and F5 cannot recover',as
   assert.equal((await result).backendConfirmed,true);
   assert.equal(readLoginSession(),null);
   assert.equal(await restoreLoginSession(),null);
+});
+
+test('REGISTER rejects usernames outside letters, digits and underscore before opening a socket', async()=>{
+  disconnectLoginSession();
+  const before = MockSocket.all.length;
+  await assert.rejects(registerAccount('bad-name','secret'), /chỉ được chứa chữ cái, chữ số và dấu gạch dưới/);
+  await assert.rejects(registerAccount('has space','secret'), /chỉ được chứa chữ cái, chữ số và dấu gạch dưới/);
+  await assert.rejects(registerAccount('tên','secret'), /chỉ được chứa chữ cái, chữ số và dấu gạch dưới/);
+  assert.equal(MockSocket.all.length, before);
+  const valid = registerAccount('valid_user09','secret');
+  const socket = last();
+  socket.open(); await tick();
+  assert.deepEqual(socket.sent[0], {action:'onchat',data:{event:'REGISTER',data:{user:'valid_user09',pass:'secret'}}});
+  socket.receive({event:'REGISTER',status:'success',data:'Creating account successful'});
+  await valid;
+  websocketService.disconnect();
 });
 
 test('REGISTER duplicate username shows backend error, never pretends success', async()=>{

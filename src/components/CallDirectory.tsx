@@ -1,0 +1,7 @@
+import {useState} from 'react';
+import type {ContactEntry} from '../types/contact';
+export function CallDirectory({friends}:{friends:ContactEntry[]}) {
+ const [query,setQuery]=useState('');
+ const [filter,setFilter]=useState('all');
+ return <section className="chat-list-panel lyra-call-directory" aria-label="Cuộc gọi"><header className="chat-list-header"><div className="list-title-row"><h1>Cuộc gọi</h1><div className="lyra-section-actions"><button className="compose-button" disabled title="Chưa có API gọi thoại" aria-label="Gọi thoại mới"><i className="bi bi-telephone-plus"/></button><button className="compose-button" disabled title="Chưa có API gọi video" aria-label="Gọi video mới"><i className="bi bi-camera-video"/></button></div></div><label className="search-box"><i className="bi bi-search"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Tìm người để gọi..." aria-label="Tìm người để gọi"/></label><div className="chat-filters">{[['all','Tất cả'],['voice','Gọi thoại'],['video','Gọi video']].map(([id,label])=><button key={id} className={filter===id?'active':''} onClick={()=>setFilter(id)}>{label}</button>)}</div></header><div className="chat-items">{query.trim()?friends.filter(f=>f.name.toLowerCase().includes(query.trim().toLowerCase())).map(f=><div className="lyra-call-contact" key={f.id}><span className="lyra-group-avatar">{f.initials}</span><strong>{f.name}</strong><button className="directory-icon" disabled title="Chưa có API gọi" aria-label="Gọi"><i className="bi bi-telephone"/></button></div>):null}</div></section>;
+}

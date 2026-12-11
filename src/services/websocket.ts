@@ -1,3 +1,4 @@
+import { describeRoomHistoryShape, type RoomHistoryDiagnostic } from './roomChatProtocol.ts';
 /** Shared transport: REGISTER before login; every other app API uses the authenticated socket. */
 export interface WebSocketMessage<T = unknown> {
     event: string;
@@ -5,13 +6,16 @@ export interface WebSocketMessage<T = unknown> {
     data: T;
     mes?: string;
 }
-export type ApiLogEntry = { at: string; direction: 'GỬI' | 'NHẬN' | 'TRẠNG THÁI'; event: string; status?: string };
+export type ApiLogEntry = { at: string; direction: 'GỬI' | 'NHẬN' | 'TRẠNG THÁI'; event: string; status?: string; detail?: string };
 export type WebSocketState = 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'ERROR';
 type MessageCallback = (message: WebSocketMessage) => void;
 type LogCallback = (entry: ApiLogEntry) => void;
 type StatusCallback = (status: WebSocketState) => void;
 
-export const CHAT_WS_URL = (import.meta as ImportMeta & {env?: {VITE_CHAT_WS_URL?: string}}).env?.VITE_CHAT_WS_URL || 'wss://chat.longapp.io.vn/chat/chat';
+const configuredChatWsUrl = (import.meta as ImportMeta & {env?: {VITE_CHAT_WS_URL?: string}}).env?.VITE_CHAT_WS_URL?.trim();
+
+/** The frontend origin (localhost or deployed HTTPS) never changes the real API endpoint. */
+export const CHAT_WS_URL = configuredChatWsUrl || 'wss://chat.longapp.io.vn/chat/chat';
 
 export class WebSocketService {
     private socket: WebSocket | null = null;
@@ -99,8 +103,10 @@ export class WebSocketService {
     send(event: string, data?: unknown): void {
         if (!this.socket || this.socket.readyState !== WebSocket.OPEN) throw new Error('WebSocket chưa kết nối.');
         if (!this.authenticated && event !== 'REGISTER') throw new Error('Cần đăng nhập trước khi gọi API.');
-        const payload = event === 'LOGOUT'
-            ? { action: 'onchat', data: { event: 'LOGOUT' } }
+        // LOGOUT and GET_USER_LIST are body-less operations in chat_API.xlsx.
+        // Keep their wire envelopes exact instead of attaching an empty object.
+        const payload = event === 'LOGOUT' || event === 'GET_USER_LIST'
+            ? { action: 'onchat', data: { event } }
             : { action: 'onchat', data: { event, data: data ?? {} } };
         this.socket.send(JSON.stringify(payload));
         this.log({ at: new Date().toLocaleTimeString('vi-VN'), direction: 'GỬI', event });
@@ -111,6 +117,14 @@ export class WebSocketService {
         if (!callbacks) { callbacks = new Set(); this.messages.set(event, callbacks); }
         callbacks.add(callback);
         return () => { callbacks?.delete(callback); if (!callbacks?.size) this.messages.delete(event); };
+    }
+    /** Fixed diagnostic codes only. Never log usernames, message contents, credentials or URLs. */
+    diagnostic(event: 'SEND_CHAT' | 'CHECK_USER_ONLINE' | 'CHECK_USER_EXIST' | 'GET_ROOM_CHAT_MES', detail: 'ack-timeout' | 'ack-incomplete' | 'ack-replay' | 'ack-matched' | 'presence-true' | 'presence-false' | 'probe-invalid' | 'probe-other-user' | 'probe-timeout' | RoomHistoryDiagnostic): void {
+        this.log({ at: new Date().toLocaleTimeString('vi-VN'), direction:'TRẠNG THÁI', event, detail });
+    }
+    roomHistoryShape(message: WebSocketMessage):void {
+        if (!['GET_ROOM_CHAT_MES','CHAT_PEOPLE_GET_MES'].includes(message.event))return;
+        this.log({at:new Date().toLocaleTimeString('vi-VN'),direction:'TRẠNG THÁI',event:message.event,detail:describeRoomHistoryShape(message.data)});
     }
     onLog(callback: LogCallback): () => void { this.logs.add(callback); return () => { this.logs.delete(callback); }; }
     onStatus(callback: StatusCallback): () => void { this.statuses.add(callback); return () => { this.statuses.delete(callback); }; }

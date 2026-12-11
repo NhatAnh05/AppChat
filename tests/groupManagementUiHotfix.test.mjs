@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseRoomHistoryResponse} from '../src/services/roomChatProtocol.ts';
+import {groupOwnership,assertGroupCanLeave} from '../src/services/groupManagement.ts';
+import reducer,{fetchRoomChatHistory,seedRoomSnapshot,invalidateHistory,resetMessages} from '../src/features/messages/messagesSlice.ts';
+import {createGroupPolicy,applyGroupCommand} from '../server/group-role-policy.mjs';
+const room='Ăn Uống', chatId=`room:${room}`;
+const data={name:room,own:'Alice',userList:[{id:2,name:'Bob'}],chatData:[]};
+const frame=(data,status='success')=>({event:'GET_ROOM_CHAT_MES',status,data});
+test('Reported owner survives an incomplete roster without claiming verified membership',()=>{
+  const result=parseRoomHistoryResponse(frame(data),room);
+  assert.equal(result.status,'success');assert.equal(result.room.owner,undefined);assert.equal(result.room.reportedOwner,'Alice');
+  assert.deepEqual(result.room.user,[{id:2,name:'Bob'}]);
+  assert.equal(groupOwnership('alice',{roomReportedOwner:result.room.reportedOwner,loading:false,error:null}),'owner');
+  assert.equal(parseRoomHistoryResponse(frame(data),'Another').status,'error');
+  assert.equal(parseRoomHistoryResponse({...frame(data),status:undefined},room).room.reportedOwner,undefined);
+  assert.equal(parseRoomHistoryResponse(frame({...data,room:{name:room,own:'Bob'}}),room).room.reportedOwner,undefined);
+});
+test('Ownership classification fails closed during refresh, error and absent metadata',()=>{
+  const h={roomReportedOwner:'Alice',loading:false,error:null};
+  assert.equal(groupOwnership('Bob',h),'non_owner');
+  assert.equal(groupOwnership('Alice',{...h,loading:true}),'unknown');
+  assert.equal(groupOwnership('Alice',{...h,error:'timeout'}),'unknown');
+  assert.equal(groupOwnership('Alice',undefined),'unknown');
+  assert.throws(()=>assertGroupCanLeave(' ALICE ','Alice'),/chuyển quyền/);
+  assert.throws(()=>assertGroupCanLeave('Bob',undefined),/Chưa xác minh/);
+  assert.doesNotThrow(()=>assertGroupCanLeave('Bob','Alice'));
+});
+test('Reported owner is scoped to room and removed on invalidation, failed refresh or logout',()=>{
+  let s=reducer(undefined,seedRoomSnapshot({chatId,members:data.userList,messages:[],owner:'Alice'}));
+  assert.equal(s.historyByChat[chatId].roomReportedOwner,'Alice');
+  const args={chatId,username:room,page:1};
+  s=reducer(s,fetchRoomChatHistory.pending('a',args));
+  s=reducer(s,fetchRoomChatHistory.fulfilled({chatId,page:1,messages:[],roomReportedOwner:'Alice',roomMembers:data.userList},'a',args));
+  assert.equal(s.historyByChat[chatId].roomReportedOwner,'Alice');assert.equal(s.historyByChat['room:other'],undefined);
+  s=reducer(s,fetchRoomChatHistory.pending('b',args));
+  s=reducer(s,fetchRoomChatHistory.rejected(new Error('failed'),'b',args));
+  assert.equal(s.historyByChat[chatId].roomReportedOwner,undefined);
+  s=reducer(s,seedRoomSnapshot({chatId,members:data.userList,messages:[],owner:'Alice'}));
+  s=reducer(s,invalidateHistory());assert.equal(s.historyByChat[chatId].roomReportedOwner,undefined);
+  s=reducer(s,resetMessages());assert.deepEqual(s.historyByChat,{});
+});
+test('Every non-owner rank can leave without approval; old owner can leave after transfer',()=>{
+  const apply=(s,actor,type,extra={})=>applyGroupCommand(s,actor,{roomId:s.roomId,expectedRevision:s.revision,type,...extra});
+  let s=createGroupPolicy('r','owner');for(const id of ['co','deputy','regular'])s=apply(s,id,'join');
+  s=apply(s,'owner','set_role',{targetId:'co',role:'co_owner'});s=apply(s,'owner','set_role',{targetId:'deputy',role:'deputy'});
+  s=apply(s,'owner','set_approval',{enabled:true});
+  for(const id of ['co','deputy','regular']) assert.equal(apply(s,id,'leave').members.some(m=>m.id===id),false);
+  assert.throws(()=>apply(s,'owner','leave'),e=>e.code==='TRANSFER_REQUIRED');
+  s=apply(s,'owner','transfer_owner',{targetId:'co'});s=apply(s,'owner','leave');assert.equal(s.members.find(m=>m.role==='owner').id,'co');
+});

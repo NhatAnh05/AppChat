@@ -39,10 +39,11 @@ export function Sidebar({ activeSection, unreadCount, onSectionChange, settingsO
   const [connectionStatus, setConnectionStatus] = useState<WebSocketState>(
       websocketService.getStatus()
   );
-  const displayName = userId || "Người dùng";
+  const [savedName, setSavedName] = useState("");
+  const displayName = savedName || userId || "Người dùng";
 
   const [avatarImage, setAvatarImage] = useState(() => { try { return JSON.parse(localStorage.getItem(`lyra-local-profile-${userId}`) || "{}").avatar || ""; } catch { return ""; }});
-  useEffect(() => { const update = () => {try {setAvatarImage(JSON.parse(localStorage.getItem(`lyra-local-profile-${userId}`) || "{}").avatar || "");} catch {setAvatarImage("");}}; window.addEventListener("lyra-profile-update",update); return () => window.removeEventListener("lyra-profile-update",update); }, [userId]);
+  useEffect(() => { const update = () => {try {const saved = JSON.parse(localStorage.getItem(`lyra-local-profile-${userId}`) || "{}"); setAvatarImage(saved.avatar || ""); setSavedName(saved.displayName || "");} catch {setAvatarImage("");setSavedName("");}}; update(); window.addEventListener("lyra-profile-update",update); return () => window.removeEventListener("lyra-profile-update",update); }, [userId]);
   const avatarText = displayName
       .slice(0, 2)
       .toUpperCase();
@@ -54,8 +55,10 @@ export function Sidebar({ activeSection, unreadCount, onSectionChange, settingsO
       if (!profileActionsRef.current?.contains(event.target as Node)) setProfileMenuOpen(false);
     };
 
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setProfileMenuOpen(false); };
     document.addEventListener("pointerdown", closeOnOutsideClick);
-    return () => document.removeEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => { document.removeEventListener("pointerdown", closeOnOutsideClick); document.removeEventListener("keydown", closeOnEscape); };
   }, [profileMenuOpen]);
 
   useEffect(() => {
@@ -71,15 +74,15 @@ export function Sidebar({ activeSection, unreadCount, onSectionChange, settingsO
     <nav className="sidebar-nav" aria-label="&#272;i&#7873;u h&#432;&#7899;ng ch&#237;nh">
       {navItems.map((item) => {
         const isSettings = item.icon === 'settings';
-        const selected = isSettings ? settingsOpen : activeSection === item.section;
-        const button = <button className={`nav-item ${selected ? 'is-active' : ''}`} onClick={() => isSettings ? onSettingsToggle() : onSectionChange(item.section)}><NavIcon name={item.icon} /><span>{item.label}</span>{item.icon === 'message' && unreadCount > 0 && <span className="nav-unread-badge" aria-label={`${unreadCount} tin nhắn chưa đọc`}>{unreadCount > 99 ? '99+' : unreadCount}</span>}</button>;
+        const selected = isSettings ? settingsOpen : !settingsOpen && activeSection === item.section;
+        const button = <button className={`nav-item ${selected ? 'is-active' : ''}`} type="button" title={item.label} aria-label={item.label} aria-current={selected ? "page" : undefined} onClick={() => isSettings ? onSettingsToggle() : onSectionChange(item.section)}><NavIcon name={item.icon} /><span>{item.label}</span>{item.icon === 'message' && unreadCount > 0 && <span className="nav-unread-badge" aria-label={`${unreadCount} tin nhắn chưa đọc`}>{unreadCount > 99 ? '99+' : unreadCount}</span>}</button>;
         return <div key={item.label}>{button}</div>;
       })}
     </nav>
     <div className="user-profile">
       <button type="button" className="profile-avatar lyra-avatar-button" onClick={onSettingsToggle} title="Mở cài đặt tài khoản" aria-label="Mở cài đặt tài khoản">
         {avatarImage ? <img src={avatarImage} alt="Ảnh đại diện" className="lyra-sidebar-avatar-img"/> : avatarText}
-        <span className="online-dot" />
+        {connectionStatus === "CONNECTED" && <span className="online-dot" />}
       </button>
 
       <div className="profile-copy" style={{display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", flex: 1, minWidth: 0}}>
@@ -89,9 +92,9 @@ export function Sidebar({ activeSection, unreadCount, onSectionChange, settingsO
           </span>
         </button>
 
-        <div className="profile-actions" ref={profileActionsRef} style={{ flexShrink: 0, marginLeft: "8px" }}>
+        <div className="profile-actions" ref={profileActionsRef} style={{ flexShrink: 0 }}>
           <button className="more-button" aria-label="Tùy chọn tài khoản" aria-expanded={profileMenuOpen} onClick={() => setProfileMenuOpen((open) => !open)}>
-            <span aria-hidden="true">⌄</span>
+            <i className="bi bi-three-dots" aria-hidden="true" />
           </button>
 
           {profileMenuOpen && (

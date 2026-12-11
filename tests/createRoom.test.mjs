@@ -36,6 +36,18 @@ async function loggedIn() {
   return ws;
 }
 
+async function retryAfterAmbiguousRequest(oldSocket, name='Retry') {
+  const task=createRoom(name);
+  await tick();
+  const socket=MockSocket.all.at(-1);
+  assert.notEqual(socket,oldSocket,'ambiguous CREATE_ROOM socket must be replaced');
+  socket.open();
+  socket.receive({event:'RE_LOGIN',status:'success',data:{RE_LOGIN_CODE:'rotated-code'}});
+  await tick();
+  assert.equal(websocketService.getSocket(),socket,'new socket must be authenticated before CREATE_ROOM');
+  return {task,socket};
+}
+
 test('API 6 request matches the exact teacher JSON',()=>{
   assert.deepEqual(protocol.makeCreateRoomRequest(' ABC '),{
     action:'onchat',data:{event:'CREATE_ROOM',data:{name:'ABC'}}
@@ -92,18 +104,29 @@ test('Cannot create when not logged in, and must not open anonymous socket',asyn
   await assert.rejects(createRoom('Private'),/đăng nhập lại/);
   assert.equal(MockSocket.all.length,count);
 });
-test('Server existing-room error does not produce success',async()=>{
+test('Explicit Backend rejection is final and does not quarantine a healthy socket',async()=>{
   const socket=await loggedIn();
   const p=createRoom('Taken'); await tick();
   socket.receive({event:'CREATE_ROOM',status:'error',mes:'Room Exist or Error'});
   await assert.rejects(p,/Room Exist or Error/);
+
+  const retry=createRoom('Available');await tick();
+  assert.equal(websocketService.getSocket(),socket,'definitive API error does not require reconnect');
+  socket.receive(success('Available'));
+  assert.equal((await retry).name,'Available');
   disconnectLoginSession();
 });
-test('Invalid success cannot create phantom room',async()=>{
+test('Malformed success is rejected and quarantines the ambiguous socket',async()=>{
   const socket=await loggedIn();
   const p=createRoom('ABC');await tick();
   socket.receive({event:'CREATE_ROOM',status:'success',data:{name:'ABC',user:[],chatMess:'not an array'}});
   await assert.rejects(p,/data\.chatMess/);
+
+  const {task:retry,socket:reconnected}=await retryAfterAmbiguousRequest(socket,'RetryAfterMalformed');
+  socket.receive(success('RetryAfterMalformed'));
+  await tick();
+  reconnected.receive(success('RetryAfterMalformed'));
+  assert.equal((await retry).name,'RetryAfterMalformed');
   disconnectLoginSession();
 });
 test('Unrelated CREATE_ROOM success is ignored until response name matches',async()=>{
@@ -134,11 +157,15 @@ test('A different group cannot be created before the previous response',async()=
   await tick();socket.receive(success('A'));await first;
   disconnectLoginSession();
 });
-test('Timeout releases the pending request; user can try again',async()=>{
+test('Timeout quarantines the socket; retry uses RE_LOGIN and ignores a late ACK from the old socket',async()=>{
   const socket=await loggedIn();
   const first=createRoom('Timeout',{timeoutMs:5});
   await assert.rejects(first,/không phản hồi/);
-  const second=createRoom('Retry');await tick();socket.receive(success('Retry'));
+
+  const {task:second,socket:reconnected}=await retryAfterAmbiguousRequest(socket,'Retry');
+  socket.receive(success('Retry')); // stale response on the old socket must be ignored
+  await tick();
+  reconnected.receive(success('Retry'));
   assert.equal((await second).name,'Retry');
   disconnectLoginSession();
 });
@@ -148,13 +175,18 @@ test('Connection close before ACK rejects the request',async()=>{
   await assert.rejects(task,/Mất kết nối/);
   disconnectLoginSession();
 });
-test('Abort before response cleans up and never creates room',async()=>{
+test('Abort after send quarantines the socket before another CREATE_ROOM',async()=>{
   const socket=await loggedIn();
   const controller=new AbortController();
   const task=createRoom('Cancelled',{signal:controller.signal});await tick();
+  assert.equal(socket.sent.at(-1).data.event,'CREATE_ROOM');
   controller.abort();
   await assert.rejects(task,/Đã hủy/);
-  const second=createRoom('New');await tick();socket.receive(success('New'));
+
+  const {task:second,socket:reconnected}=await retryAfterAmbiguousRequest(socket,'New');
+  socket.receive(success('New')); // stale response from cancelled request cannot complete retry
+  await tick();
+  reconnected.receive(success('New'));
   assert.equal((await second).name,'New');
   disconnectLoginSession();
 });

@@ -885,7 +885,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  isolation: isolate;
+  isolation: auto;
 }
 .lyra-conversation-content > .lyra-workspace-toolbar {
   flex: 0 0 auto;
@@ -897,7 +897,7 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  overflow-anchor: auto;
+  overflow-anchor: none;
   margin: 0;
 }
 
@@ -907,20 +907,21 @@
 .lyra-conversation-content > .message-list {
   display: block;
   position: relative;
-  isolation: isolate;
-  contain: layout paint;
+  isolation: auto;
+  /* Keep the scroll viewport in the ordinary paint flow. */
+  contain: none;
   scrollbar-gutter: stable;
 }
-.lyra-conversation-content > .message-list > .message-row {
+.lyra-conversation-content .lyra-history-content > .message-row {
   display: flex;
   width: 100%;
   height: auto;
   min-height: 0;
   margin-bottom: 12px;
 }
-.lyra-conversation-content > .message-list > .empty-messages,
-.lyra-conversation-content > .message-list > .history-error,
-.lyra-conversation-content > .message-list > .history-load-more {
+.lyra-history-content > .empty-messages,
+.lyra-history-content > .history-error,
+.lyra-history-content > .history-load-more {
   position: relative;
 }
 
@@ -1265,7 +1266,8 @@
   min-height: 86px;
   padding: 16px 18px;
   background: rgba(255,255,255,.88);
-  backdrop-filter: blur(10px);
+  /* Avoid a composited backdrop next to the scrolling chat history. */
+  backdrop-filter: none;
 }
 
 .lyra-workspace .chat-window-header .chat-avatar {
@@ -1714,3 +1716,461 @@ body { letter-spacing: 0; }
   .lyra-workspace .hero-empty p { font-size: 12px; }
   .lyra-workspace .empty-chat-primary { font-size: 12px; white-space: normal; }
 }
+
+
+/* Chat history: one viewport, one block per message, stable media geometry.
+   Do not promote rows or the header into separate forced GPU layers. */
+.lyra-conversation-content > .message-list {
+  display:block; contain:none; isolation:auto; overflow-anchor:none;
+  min-height:0; min-width:0; scroll-behavior:auto;
+}
+.lyra-history-content { display:block; min-width:0; }
+.lyra-conversation-content .lyra-history-content > .message-row {
+  display:grid; grid-template-columns:minmax(0,1fr); align-items:start;
+  width:100%; height:auto; min-height:0; margin:0; padding:0 0 12px;
+  position:relative; overflow:visible;
+}
+.lyra-history-content > .message-row.sent { justify-items:end; }
+.lyra-history-content > .message-row.received { justify-items:start; }
+.lyra-history-content > .message-row.is-selecting { grid-template-columns:26px minmax(0,1fr); }
+.lyra-history-content > .message-row.is-selecting > .lyra-workspace-checkbox { justify-self:center; margin:10px 0; }
+.lyra-workspace .message-row .message-content-wrap { width:max-content; min-width:0; max-width:min(78%,680px); }
+.lyra-workspace .message-row .message-body { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; max-width:100%; }
+.lyra-workspace .message-row.received .message-body { grid-template-columns:30px minmax(0,1fr); }
+.lyra-workspace .message-row .lyra-message-core { display:grid; grid-template-columns:minmax(0,1fr); justify-items:start; align-items:start; min-width:0; max-width:100%; }
+.lyra-workspace .message-row.sent .lyra-message-core { justify-items:end; }
+.lyra-workspace .message-row .message-bubble { width:max-content; min-width:0; max-width:100%; height:auto; box-shadow:none; }
+.lyra-workspace .message-bubble.has-media { padding:6px; max-width:min(100%,380px); }
+.lyra-workspace .chat-media { min-width:0; width:max-content; max-width:100%; }
+.lyra-workspace .chat-media .lyra-visual-media {
+  display:block; width:max-content; max-width:min(320px,100%);
+  border-radius:10px; background:#0000000a;
+}
+.lyra-workspace .chat-media .lyra-visual-media img,
+.lyra-workspace .chat-media video.lyra-visual-media {
+  display:block; width:auto; height:auto; max-width:100%; max-height:300px;
+  object-fit:contain; border-radius:10px;
+}
+.lyra-workspace .chat-media video.lyra-visual-media { width:auto; height:auto; max-width:min(320px,100%); max-height:300px; }
+.lyra-workspace .chat-media a { max-width:100%; }
+.lyra-workspace .lyra-replied-preview { min-width:0; max-width:min(300px,100%); }
+.lyra-workspace .lyra-replied-preview span { max-width:100%; }
+.lyra-workspace .lyra-message-status { display:block; max-width:100%; font-size:11px; line-height:1.5; overflow-wrap:anywhere; margin-top:3px; }
+.lyra-workspace .lyra-message-reactions { margin-top:3px; max-width:100%; }
+/* Actions have a reserved row rather than overlapping another message. */
+.lyra-workspace .message-row .lyra-message-actions { position:relative; inset:auto; opacity:.72; margin-top:3px; z-index:auto; transition:none; }
+.lyra-workspace .message-row:hover .lyra-message-actions,
+.lyra-workspace .message-row:focus-within .lyra-message-actions { opacity:1; }
+.lyra-workspace .message-row.received .lyra-react-picker { left:0; right:auto; }
+.lyra-workspace .lyra-react-picker { max-width:min(250px,75vw); flex-wrap:wrap; }
+/* Keep the familiar hover toolbar on spacious desktop layouts. Narrow panes
+   reserve an in-flow toolbar so buttons cannot run off the viewport. */
+@media (min-width:1200px) and (hover:hover) {
+  .lyra-workspace .message-row.sent .lyra-message-actions { position:absolute; right:calc(100% + 7px); top:2px; left:auto; opacity:0; }
+  .lyra-workspace .message-row.received .lyra-message-actions { position:absolute; left:calc(100% + 7px); top:2px; right:auto; opacity:0; }
+  .lyra-workspace .message-row:hover .lyra-message-actions,
+  .lyra-workspace .message-row:focus-within .lyra-message-actions { opacity:1; }
+}
+.lyra-workspace .message-input-container { flex-wrap:wrap; width:auto; }
+.lyra-workspace .message-input-container .lyra-composer-error { flex:0 0 100%; min-width:0; width:100%; margin:0; overflow-wrap:anywhere; }
+.lyra-composer-error span { flex:1 1 auto; min-width:0; }
+.lyra-composer-error button { flex:0 0 auto; }
+.lyra-file-card { display:flex!important; align-items:center; gap:8px; padding:6px; color:inherit; text-decoration:none; max-width:100%; min-width:0; }
+.lyra-file-card i { font-size:22px; flex:none; }
+.lyra-file-card span { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.lyra-file-card small { opacity:.8; }
+.lyra-media-fallback { display:flex; flex-wrap:wrap; gap:6px; align-items:center; max-width:300px; padding:8px; font-size:12px; }
+.lyra-media-fallback span { flex:1 1 160px; }
+.lyra-media-fallback a, .lyra-media-fallback button { color:inherit; font:inherit; }
+.lyra-media-fallback button { border:1px solid currentColor; background:none; border-radius:6px; padding:3px 8px; cursor:pointer; }
+@media(max-width:640px) {
+  .lyra-workspace .message-row .message-content-wrap { max-width:100%; }
+  .lyra-workspace .message-list { padding:12px 9px; }
+  .lyra-workspace .message-row .lyra-message-actions { flex-wrap:wrap; max-width:100%; }
+  .lyra-workspace .message-input-container { gap:4px; }
+  .lyra-workspace .message-input-container .message-input { flex:1 1 100px; min-width:0; }
+  .lyra-message-actions { position:static; opacity:1; margin-top:3px; }
+}
+
+.lyra-file-download { border:0; background:transparent; text-align:left; cursor:pointer; font:inherit; }
+.lyra-file-download:disabled { cursor:wait; opacity:.65; }
+.lyra-file-error { max-width:300px; margin:4px 6px; font-size:12px; overflow-wrap:anywhere; }
+
+/* HF3: shrink visual bubbles to the explicit intrinsic-width media wrapper.
+   Status and metadata must not stretch the media itself. */
+.lyra-workspace .message-row .message-bubble.has-visual-media {
+  box-sizing:border-box; display:block; width:max-content; max-width:100%; padding:5px;
+}
+.lyra-workspace .message-bubble.has-visual-media .chat-media { max-width:100%; }
+.lyra-workspace .message-bubble.has-visual-media .lyra-visual-media,
+.lyra-workspace .message-bubble.has-visual-media .lyra-visual-media img {
+  display:block; width:100%; max-width:100%; height:auto; max-height:300px;
+}
+.lyra-workspace .chat-header-info small { display:block; max-width:100%; overflow-wrap:anywhere; }
+
+/* P2: album and recorder use natural flow; no fixed aspect ratio or extra scroll region. */
+.lyra-workspace .lyra-media-single {max-width:100%;min-width:0;}
+.lyra-workspace .lyra-media-album {display:grid;grid-template-columns:minmax(0,1fr);gap:4px;width:360px;max-width:100%;min-width:0;}
+.lyra-workspace .lyra-media-album .chat-media {max-width:100%;min-width:0;}
+.lyra-workspace .lyra-media-album .message-content {grid-column:1/-1;}
+.lyra-workspace .chat-media audio {display:block;width:300px;max-width:100%;}
+.lyra-sticker {font-size:3rem;line-height:1.2;}
+.lyra-voice-controls {grid-column:1/-1;flex:0 0 100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 10px;border:1px solid #8bb8ae;border-radius:9px;font-size:.85rem;}
+.lyra-voice-controls button {padding:5px 9px;border:1px solid currentColor;border-radius:6px;background:transparent;color:inherit;cursor:pointer;}
+/* P2 Hotfix: each visual run fills its row, mixed attachments retain their controls. */
+.lyra-workspace .message-row .message-bubble.has-album {box-sizing:border-box;max-width:100%;padding:5px;}
+.lyra-workspace .lyra-album-row {display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0;}
+.lyra-workspace .lyra-album-row-2 {grid-template-columns:repeat(2,minmax(0,1fr));}
+.lyra-workspace .lyra-album-row-3 {grid-template-columns:repeat(3,minmax(0,1fr));}
+.lyra-workspace .lyra-album-tile {min-width:0;aspect-ratio:1;position:relative;overflow:hidden;border-radius:8px;}
+.lyra-workspace .lyra-album-row-1 .lyra-album-tile {aspect-ratio:16/9;}
+.lyra-workspace .lyra-album-tile .chat-media,
+.lyra-workspace .lyra-album-tile .lyra-visual-media,
+.lyra-workspace .lyra-album-tile .lyra-visual-media img {display:block;width:100%;height:100%;max-width:100%;max-height:none;object-fit:cover;border-radius:8px;}
+.lyra-workspace .lyra-album-tile .lyra-media-fallback {display:flex;position:absolute;inset:0;overflow:auto;max-width:none;max-height:100%;padding:4px;gap:3px;font-size:11px;align-content:center;}
+.lyra-workspace .lyra-album-tile .lyra-media-fallback span {flex:1 1 100%;}
+.lyra-workspace .lyra-bubble-anchor {position:relative;display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;width:max-content;min-width:0;max-width:100%;}
+.lyra-workspace .message-row.sent .lyra-bubble-anchor {justify-items:end;}
+.lyra-workspace .lyra-bubble-anchor > .message-bubble {max-width:100%;}
+
+
+/* P2 Hotfix 2: inline viewer and microphone feedback. */
+.lyra-workspace .chat-media .lyra-viewer-trigger {border:0;padding:0;background:transparent;cursor:zoom-in;line-height:0;}
+.lyra-viewer-trigger:focus-visible {outline:2px solid #42b39b;outline-offset:2px;}
+.lyra-media-viewer {box-sizing:border-box;position:fixed;inset:0;margin:auto;width:min(1100px,96vw);height:min(850px,94dvh);max-width:96vw;max-height:94dvh;border:1px solid #394b4e;border-radius:12px;background:#141b20;color:#f5f8f7;padding:12px;overflow:hidden;}
+.lyra-media-viewer[open] {display:flex;flex-direction:column;gap:10px;}
+.lyra-media-viewer::backdrop {background:rgba(0,0,0,.78);}
+.lyra-media-viewer:fullscreen {width:100%;height:100%;max-width:none;max-height:none;border-radius:0;}
+.lyra-media-viewer header,.lyra-viewer-tools {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.lyra-media-viewer header span {flex:1;min-width:0;overflow-wrap:anywhere;}
+.lyra-media-viewer button {background:#24353a;color:inherit;border:1px solid #53696d;border-radius:7px;padding:6px 10px;cursor:pointer;}
+.lyra-media-viewer button:disabled {opacity:.4;cursor:default;}
+.lyra-viewer-main {display:flex;align-items:center;gap:8px;flex:1;min-height:0;}
+.lyra-viewer-main>button {font-size:24px;flex:none;}
+.lyra-viewer-stage {display:grid;place-items:center;min-width:0;min-height:0;flex:1;height:100%;overflow:auto;}
+.lyra-viewer-stage>img {display:block;max-width:100%;max-height:100%;object-fit:contain;transform-origin:center;}
+.lyra-viewer-tools {justify-content:center;}
+.lyra-viewer-thumbs {display:flex;justify-content:safe center;gap:5px;overflow:auto;flex:none;}
+.lyra-viewer-thumbs button {padding:2px;flex:none;}
+.lyra-viewer-thumbs button[aria-current=true] {border-color:#6de3bd;outline:1px solid #6de3bd;}
+.lyra-viewer-thumbs img {display:block;width:54px;height:54px;object-fit:cover;border-radius:4px;}
+.lyra-voice-controls meter {width:100px;height:12px;}
+.lyra-voice-controls audio {max-width:100%;height:38px;}
+.lyra-voice-warning {color:#a35b13;flex-basis:100%;}
+/* Group invitations: keep the detail dialog scrollable on small viewports. */
+.lyra-workspace .lyra-detail-card {max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain;}
+.lyra-group-invitation h3 {margin:6px 0 0;text-align:left;}
+.lyra-group-invitation label {display:grid;gap:4px;text-align:left;font-size:12px;}
+.lyra-group-invitation input:not([type=checkbox]) {width:100%;min-width:0;border:1px solid #c2dbd0;border-radius:7px;padding:8px;background:transparent;color:inherit;}
+.lyra-group-invitation button:disabled {opacity:.55;cursor:not-allowed;}
+.lyra-invite-friends {max-height:160px;overflow:auto;display:grid;gap:4px;}
+.lyra-group-invitation .lyra-invite-friend {display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:5px 2px;}
+.lyra-invite-friend small {flex-basis:100%;padding-left:24px;overflow-wrap:anywhere;}
+.lyra-room-invite-message {display:grid;gap:7px;max-width:300px;overflow-wrap:anywhere;}
+.lyra-room-invite-message a {padding:6px 12px;border:1px solid currentColor;border-radius:8px;color:inherit;text-align:center;text-decoration:none;font-weight:600;}
+.lyra-room-invite-message small {font-size:10px;opacity:.85;}
+
+/* Group details: fixed header/footer, single scroll area and separate tabs. */
+.lyra-workspace .lyra-group-detail-card{width:min(560px,100%);max-width:560px;max-height:calc(100dvh - 32px);display:flex;flex-direction:column;overflow:hidden;padding:0;text-align:left;min-height:0}
+.lyra-group-dialog-header{display:flex;gap:12px;align-items:center;padding:16px 20px;border-bottom:1px solid #dce9e3;flex:none}
+.lyra-group-dialog-header>.lyra-group-member-avatar{width:44px;height:44px;flex:none;font-size:16px}
+.lyra-group-dialog-header>div{flex:1;min-width:0}.lyra-group-dialog-header h2{margin:0;overflow-wrap:anywhere}.lyra-group-dialog-header small{color:#68847b;font-size:12px}
+.lyra-group-dialog-header .lyra-icon-close{flex:none}
+.lyra-group-detail-card .lyra-group-members{display:flex;flex-direction:column;min-height:0;flex:1;margin:0;text-align:left}
+.lyra-group-tabs{display:flex;gap:4px;padding:10px 16px;border-bottom:1px solid #dce9e3;flex:none}
+.lyra-group-tabs button{flex:1;min-width:0;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;padding:9px 5px;font-size:12px;cursor:pointer}
+.lyra-group-tabs button[aria-pressed=true]{background:#dcefe7;color:#145e4c;border-color:#c6e1d5;font-weight:700}
+.lyra-group-tab-content{overflow-y:auto;min-height:0;padding:16px 20px;overscroll-behavior:contain}
+.lyra-group-detail-card .lyra-group-member-list,.lyra-group-detail-card .lyra-invite-friends{max-height:none;overflow:visible}
+.lyra-group-detail-card .lyra-group-member{padding:10px;min-height:46px;gap:10px}.lyra-group-member>span:nth-child(2){min-width:0;overflow-wrap:anywhere}.lyra-group-member>span>small{display:block;font-size:10px;color:#68847b}
+.lyra-observed-roster{margin-top:18px;border-top:1px solid #dce9e3;padding-top:12px}.lyra-observed-roster h3{margin:0;font-size:14px}.lyra-observed-roster p{font-size:12px;color:#68847b}.lyra-observed-roster .lyra-group-member{margin-top:6px}
+.lyra-group-detail-card .lyra-main-action{margin:0;width:calc(100% - 40px);align-self:center;flex:none;margin-bottom:16px}
+.lyra-group-detail-card .lyra-group-invitation{margin:0}.lyra-group-detail-card .lyra-group-invitation h3{margin:8px 0}
+.lyra-workspace.theme-dark .lyra-group-dialog-header,.lyra-workspace.theme-dark .lyra-group-tabs,.lyra-workspace.theme-dark .lyra-observed-roster{border-color:#416758}
+.lyra-workspace.theme-dark .lyra-group-dialog-header small,.lyra-workspace.theme-dark .lyra-observed-roster p,.lyra-workspace.theme-dark .lyra-group-member>span>small{color:#b8d6c8}
+.lyra-workspace.theme-dark .lyra-group-tabs button[aria-pressed=true]{background:#214e40;color:#e5fff1;border-color:#416758}
+@media(max-width:480px){.lyra-workspace .lyra-group-detail-card{max-height:calc(100dvh - 16px)}.lyra-group-tab-content{padding:12px}.lyra-group-dialog-header{padding:12px}.lyra-group-tabs{padding:6px}.lyra-group-tabs button{font-size:11px}}
+.lyra-room-history-warning{display:flex;align-items:flex-start;gap:10px;margin:8px 0 14px;padding:10px 12px;border:1px solid #e8d7ae;border-radius:10px;background:#fff9ed;color:#77521d;font-size:12px;flex-shrink:0}
+.lyra-room-history-warning>div{flex:1;min-width:0;overflow-wrap:anywhere}.lyra-room-history-warning strong,.lyra-room-history-warning span{display:block}.lyra-room-history-warning details{font-size:11px;margin-top:4px}.lyra-room-history-warning summary{cursor:pointer}.lyra-room-history-warning button{border:1px solid #d6bd87;border-radius:7px;background:transparent;color:inherit;cursor:pointer;padding:5px 9px;white-space:nowrap}
+.lyra-workspace .lyra-composer-uncertain{background:#fff9ed;color:#77521d;border-color:#e8d7ae}
+.lyra-workspace.theme-dark .lyra-room-history-warning,.lyra-workspace.theme-dark .lyra-composer-uncertain{background:#3b3022;color:#f3d59e;border-color:#806743}
+
+/* Verified ownership and server-dependent role policy. */
+.lyra-group-member>span>small.lyra-room-owner-label{color:#84601b;font-weight:700}
+.lyra-role-overview{border:1px solid #cbdcd3;border-radius:10px;padding:12px;margin:12px 0;overflow-wrap:anywhere}
+.lyra-role-overview h3{margin:0 0 8px}.lyra-role-overview p{margin:6px 0}
+.lyra-role-overview dl{margin:12px 0}.lyra-role-overview dt{font-weight:700;margin-top:9px}.lyra-role-overview dd{margin:3px 0 0;font-size:12px;line-height:1.5}
+.theme-dark .lyra-role-overview{border-color:#40554c}.theme-dark .lyra-group-member>span>small.lyra-room-owner-label{color:#e9c77a}
+
+/* Compact role-aware group management; disabled actions are intentionally inert. */
+.lyra-group-admin-head{display:flex;align-items:center;gap:10px;min-width:0}
+.lyra-group-admin-head>div{flex:1;min-width:0}
+.lyra-group-admin-head h3{font-size:14px;margin:0}
+.lyra-group-admin-head p{font-size:12px;margin:4px 0 0}
+.lyra-group-admin-icon{display:grid;place-items:center;flex:0 0 36px;height:36px;background:#dceee6;color:#176c59;border-radius:10px;font-size:18px}
+.lyra-group-admin-refresh{border:1px solid currentColor;border-radius:8px;padding:7px;background:transparent;color:inherit;cursor:pointer}
+.lyra-role-overview h4{font-size:12px;margin:16px 0 8px;font-weight:700}
+.lyra-group-admin-actions{display:grid;gap:6px}
+.lyra-group-admin-actions button{display:flex;align-items:center;gap:10px;text-align:left;width:100%;border:1px solid #dce5e0;background:transparent;color:inherit;border-radius:8px;padding:10px;min-width:0}
+.lyra-group-admin-actions button>span{flex:1;min-width:0;display:grid;gap:3px}
+.lyra-group-admin-actions button strong{font-size:12px}.lyra-group-admin-actions button small{font-size:11px;font-weight:400}
+.lyra-group-admin-actions button.danger{color:#aa4545;border-color:#e8cdcd}
+.lyra-group-admin-actions button:disabled,.lyra-group-card-actions button:disabled{cursor:not-allowed;opacity:.7;filter:none}
+.lyra-group-action-note{font-size:11px;line-height:1.5;margin:8px 0 0;color:inherit;opacity:.8}
+.theme-dark .lyra-group-admin-actions button{border-color:#40554c}.theme-dark .lyra-group-admin-actions button.danger{color:#f1a0a0;border-color:#754c4c}
+
+/* Group local display name editor */
+.lyra-group-rename{display:grid;gap:8px;padding:12px;border:1px solid #cbded7;border-radius:12px;margin:12px 0;text-align:left}
+.lyra-group-rename p{margin:0;overflow-wrap:anywhere}
+.lyra-group-rename input{width:100%;min-width:0;padding:9px;border:1px solid #b9cdc5;border-radius:8px;background:transparent;color:inherit}
+.lyra-group-rename button{padding:8px 12px;border:1px solid #b9cdc5;border-radius:8px;background:transparent;color:inherit;cursor:pointer}
+.lyra-group-rename button:disabled{opacity:.5;cursor:not-allowed}
+.lyra-group-rename-actions{display:flex;gap:6px;flex-wrap:wrap}
+.lyra-group-rename small{font-size:12px;line-height:1.5;opacity:.8}
+
+/* P4: account-local message tools; no server-side permissions implied. */
+.p4-chat-row {display:flex; align-items:center; gap:3px; min-width:0; position:relative;}
+.lyra-workspace .p4-chat-row .chat-item {flex:1; min-width:0; width:auto;}
+.p4-mark-unread {flex:0 0 27px; height:30px; border:1px solid currentColor; border-radius:8px; background:transparent; color:inherit; opacity:.65; cursor:pointer;}
+.p4-mark-unread:hover,.p4-mark-unread:focus-visible {opacity:1;}
+.p4-message-toolbar {display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:7px 12px; border-bottom:1px solid #77998d44; font-size:.8rem; flex-shrink:0;}
+.p4-message-toolbar button,.p4-search-filters button {border:1px solid #77998d66; border-radius:7px; background:transparent; color:inherit; padding:6px 10px; cursor:pointer;}
+.p4-search-filters {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:6px 0;}
+.p4-search-filters label {display:flex; flex-direction:column; min-width:0; gap:4px; font-size:.85rem;}
+.p4-search-filters input,.p4-search-filters select {min-width:0; width:100%; box-sizing:border-box; border:1px solid #77998d66; border-radius:6px; padding:7px; background:transparent; color:inherit; font:inherit;}
+.p4-search-filters select option {color:#182b28; background:#fff;}
+@media(max-width:420px){.p4-search-filters{grid-template-columns:1fr;}}
+
+/* P4 media draft, scoped to the composer and attachments. */
+.lyra-media-draft{flex:1 0 100%;min-width:0;max-height:min(52vh,480px);overflow:auto;display:grid;gap:10px;padding:12px;border:1px solid #438f8380;border-radius:12px;background:var(--surface,#f6faf8);color:#164e40;}
+.lyra-media-draft header,.lyra-media-draft footer,.lyra-document-preview header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;}
+.lyra-media-draft button,.lyra-media-extra button,.lyra-document-preview button{border:1px solid #438f8380;border-radius:7px;padding:6px 10px;background:#e4f2ed;color:#135b49;cursor:pointer;}
+.lyra-media-draft button:disabled,.lyra-media-extra button:disabled{opacity:.5;cursor:not-allowed;}
+.lyra-draft-files{display:grid;gap:6px;max-height:210px;overflow:auto;}.lyra-draft-row{display:flex;align-items:center;gap:8px;min-width:0;}.lyra-draft-row>img,.lyra-draft-row>video{width:64px;height:52px;object-fit:contain;border-radius:6px;}.lyra-draft-row>div{flex:1;min-width:0;display:grid;gap:3px;}.lyra-draft-row strong,.lyra-draft-row small{overflow-wrap:anywhere;}.lyra-draft-row progress{width:100%;accent-color:#21846b;}.lyra-media-draft textarea{width:100%;box-sizing:border-box;resize:vertical;}.lyra-camera-preview{width:100%;max-height:240px;background:#111;}.lyra-media-extra{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;}.lyra-wave-svg{width:100%;max-width:300px;height:40px;}.lyra-audio-wave audio{max-width:100%;}.lyra-document-preview{width:min(900px,92vw);height:min(720px,85vh);border:1px solid #438f83;border-radius:12px;padding:16px;color:#164e40;background:#fff;}.lyra-document-preview::backdrop{background:#0008;}.lyra-document-preview iframe{width:100%;height:80%;border:0;}.lyra-document-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:80%;overflow:auto;}.lyra-document-preview header strong{overflow-wrap:anywhere;}.message-input-container:has(.lyra-media-draft){flex-wrap:wrap;}
+.theme-dark .lyra-media-draft,.theme-dark .lyra-document-preview{background:#192a2b;color:#e4f5ef;}.theme-dark .lyra-media-draft textarea,.theme-dark .lyra-media-draft select{background:#253d37;color:#e4f5ef;border:1px solid #52776a;}.lyra-media-draft button:focus-visible,.lyra-media-extra button:focus-visible{outline:2px solid #21846b;outline-offset:2px;}.lyra-media-draft label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+
+/* Reference UI – visual overrides only; shared by both connection modes. */
+.lyra-workspace .sidebar {isolation:isolate;background:linear-gradient(145deg,#003d40,#004e4c 62%,#003638)!important;overflow:visible;padding:28px 18px 16px;}
+.lyra-workspace .sidebar::before,.lyra-workspace .sidebar::after {content:'';position:absolute;inset:auto 0 0;height:38%;z-index:-1;pointer-events:none;background:linear-gradient(135deg,#087b70,#004749);clip-path:polygon(0 48%,24% 41%,48% 28%,75% 10%,100% 0,100% 100%,0 100%);}
+.lyra-workspace .sidebar::after {height:24%;background:linear-gradient(145deg,#0b8273,#003c40);clip-path:polygon(0 25%,22% 12%,43% 20%,68% 38%,100% 62%,100% 100%,0 100%);}
+.lyra-workspace .brand {margin:4px 0 36px;justify-content:center;}
+.lyra-workspace .brand .lyra-logo {width:39px;height:39px;object-fit:contain;}
+.lyra-workspace .nav-item {min-height:51px;border-radius:15px;font-size:15px;}
+.lyra-workspace .nav-item.is-active {background:linear-gradient(105deg,#087b70,#29ac91);box-shadow:0 5px 14px #002c3055,inset 0 1px 1px #ffffff30;}
+.lyra-workspace .user-profile {padding:10px;border:1px solid #ffffff20;border-radius:17px;background:#003d403d;}
+.lyra-workspace:not(.theme-dark) .chat-list-panel {background:linear-gradient(#fff,#f8fafb);border-color:#e4e9eb;}
+.lyra-workspace .chat-list-header {padding:24px 20px 10px;gap:10px;}
+.lyra-workspace .list-title-row {margin-bottom:8px;}
+.lyra-workspace .list-title-row h1 {font-size:29px;letter-spacing:-.04em;}
+.lyra-workspace .compose-button {width:47px;height:47px;border-radius:14px;background:linear-gradient(145deg,#2da58a,#08705e);}
+.lyra-workspace .search-box,.lyra-workspace .filter-toggle-button {height:44px;border-radius:13px;}
+.lyra-workspace .filter-toggle-button {width:44px;flex:none;}
+.lyra-workspace .chat-filters {margin-top:8px;gap:4px;}
+.lyra-workspace .chat-filters button {font-size:13px;border-radius:13px;}
+.lyra-workspace .chat-items {padding:0 13px 15px;margin-top:10px;}
+.lyra-workspace .p4-chat-row {margin-bottom:9px;}
+.lyra-workspace .p4-chat-row .chat-item {width:100%;min-height:76px;border-radius:15px;padding:12px;}
+.lyra-workspace:not(.theme-dark) .chat-item {background:#ffffffa8;border-color:#edf1f1;box-shadow:0 3px 9px #123c3810;}
+.lyra-workspace:not(.theme-dark) .chat-item.is-selected {background:#e4f4ef;border-color:#9bc9bd;}
+.lyra-workspace .chat-copy strong {font-size:16px;}
+.lyra-workspace .chat-preview {font-size:13px;}
+.lyra-workspace .p4-mark-unread {position:absolute;right:8px;bottom:4px;z-index:1;opacity:0;background:#f0faf6;color:#176b58;}
+.lyra-workspace .p4-chat-row:hover .p4-mark-unread,.lyra-workspace .p4-chat-row:focus-within .p4-mark-unread {opacity:1;}
+.lyra-workspace .chat-avatar,.lyra-workspace .message-sender-avatar {background:linear-gradient(145deg,#32b593,#13836e)!important;color:#fff;}
+.lyra-workspace .chat-window-header {min-height:88px;padding:16px 24px;gap:15px;position:relative;z-index:5;}
+.lyra-workspace:not(.theme-dark) .chat-window-header {background:#fff;border-color:#e6ebed;box-shadow:0 3px 9px #142c3510;}
+.lyra-workspace .chat-window-header .chat-avatar {width:54px;height:54px;}
+.lyra-workspace .chat-window-header .online-dot {display:none;}
+.lyra-workspace .chat-header-info {min-width:0;flex:1;}
+.lyra-workspace .chat-header-info h2 {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:21px;}
+.lyra-workspace .chat-header-info span {font-weight:400;}
+.lyra-presence-online::before {content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:#14c642;margin-right:8px;}
+.lyra-workspace .chat-header-actions {gap:10px;flex-shrink:0;}
+.lyra-workspace .chat-header-actions .chat-circle-btn,.lyra-workspace .chat-header-actions .chat-tools-trigger {width:44px;min-width:44px;height:44px;border-radius:50%;font-size:19px;}
+.lyra-workspace:not(.theme-dark) .chat-header-actions .chat-circle-btn,.lyra-workspace:not(.theme-dark) .chat-tools-trigger {background:#eff8f5;border:1px solid #eaf4f0;color:#08634f;}
+.lyra-header-more {position:relative;flex:none;}
+.lyra-header-more summary {list-style:none;cursor:pointer;}
+.lyra-header-more summary::-webkit-details-marker {display:none;}
+.lyra-header-menu {position:absolute;right:0;top:calc(100% + 9px);width:235px;padding:7px;border:1px solid #dce9e4;border-radius:13px;background:white;box-shadow:0 12px 30px #123b3326;z-index:20;}
+.lyra-workspace .chat-header-actions .lyra-header-menu button {width:100%;height:auto;min-height:39px;border-radius:8px;justify-content:flex-start;gap:10px;padding:8px 10px;font-size:13px;text-align:left;}
+.theme-dark .lyra-header-menu {background:#203832;border-color:#49685e;}
+.lyra-workspace .lyra-mobile-back {display:none;}
+.lyra-workspace:not(.theme-dark) .chat-window {background:#f9fafb;}
+.lyra-workspace .message-list {padding:20px 24px 10px;}
+.lyra-workspace .message-row .message-bubble {border-radius:16px;padding:10px 14px;font-size:14px;line-height:1.5;font-weight:400;}
+.lyra-workspace:not(.theme-dark) .message-row.received .message-bubble {background:#eff1f4;color:#18222c;border:0;}
+.lyra-workspace:not(.theme-dark) .message-row.sent .message-bubble {background:#dff5eb;color:#132b26;border:0;}
+.lyra-workspace .message-row.received .message-body {grid-template-columns:36px minmax(0,1fr);gap:12px;}
+.lyra-workspace .message-sender-avatar {width:36px;height:36px;font-size:13px;}
+.lyra-workspace .message-row .message-bubble.has-media {padding:3px;}
+.lyra-workspace .message-input-container {margin:0 10px 8px;padding:12px;gap:8px;border-radius:20px;}
+.lyra-workspace:not(.theme-dark) .message-input-container {background:#fff;border-color:#edf1f1;box-shadow:0 4px 16px #183d3810;}
+.lyra-workspace .message-input-container .message-input {border-radius:24px;min-height:45px;}
+.lyra-workspace .send-button {display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:15px;min-height:44px;background:linear-gradient(145deg,#2ca78b,#08715c);color:#fff;}
+.lyra-workspace .send-button:disabled {opacity:.55;}
+.lyra-day-divider {display:flex;align-items:center;gap:14px;margin:12px auto 18px;width:75%;color:#63717a;font-size:12px;}
+.lyra-day-divider::before,.lyra-day-divider::after {content:'';height:1px;background:currentColor;opacity:.2;flex:1;}
+.lyra-day-divider span {padding:6px 12px;border-radius:20px;background:#edf1f3;white-space:nowrap;}
+.theme-dark .lyra-day-divider {color:#bed2cb;}.theme-dark .lyra-day-divider span {background:#28443c;}
+@media(min-width:1281px){.lyra-workspace {grid-template-columns:clamp(230px,16.4vw,275px) clamp(310px,23vw,390px) minmax(0,1fr);}}
+@media(max-width:1050px){.lyra-workspace .sidebar {padding-inline:6px;}.lyra-workspace .chat-header-actions {gap:5px;}.lyra-workspace .chat-header-actions .chat-circle-btn,.lyra-workspace .chat-header-actions .chat-tools-trigger {width:36px;min-width:36px;height:36px;font-size:16px;}.lyra-workspace .chat-window-header {padding:12px;gap:9px;}.lyra-workspace .user-profile {padding:5px;}}
+@media(max-width:700px){.lyra-workspace.lyra-messages-view {grid-template-columns:60px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100dvh;min-height:0;}.lyra-workspace.lyra-messages-view .sidebar {grid-row:1;height:100%;}.lyra-workspace.lyra-messages-view .chat-list-panel {height:100%;}.lyra-workspace.lyra-messages-view:not(.lyra-chat-selected) .conversation-panel {display:none;}.lyra-workspace.lyra-messages-view.lyra-chat-selected {grid-template-columns:minmax(0,1fr);}.lyra-workspace.lyra-messages-view.lyra-chat-selected .sidebar,.lyra-workspace.lyra-messages-view.lyra-chat-selected .chat-list-panel {display:none;}.lyra-workspace.lyra-messages-view.lyra-chat-selected .conversation-panel {grid-column:1;height:100%;}.lyra-workspace.lyra-messages-view .lyra-mobile-back {display:inline-flex;width:32px;min-width:32px;height:32px;}.lyra-workspace .chat-window-header {min-height:68px;padding:8px;gap:7px;}.lyra-workspace .chat-window-header .chat-avatar {width:37px;height:37px;font-size:14px;}.lyra-workspace .chat-header-info h2 {font-size:15px;}.lyra-workspace .chat-header-info span {font-size:11px;}.lyra-workspace .chat-header-actions {gap:3px;}.lyra-workspace .chat-header-actions .chat-circle-btn,.lyra-workspace .chat-header-actions .chat-tools-trigger {width:29px;min-width:29px;height:29px;font-size:14px;}.lyra-workspace .message-list {padding:12px 10px;}.lyra-workspace .message-input-container {padding:7px;gap:4px;}.lyra-workspace .message-input-container .message-input {min-height:36px;}.lyra-workspace .send-button {min-width:55px;min-height:36px;}.lyra-workspace .sidebar-nav {gap:4px;}.lyra-workspace .nav-item {min-height:44px;}}
+.lyra-workspace.theme-dark .chat-header-info h2,.lyra-workspace.theme-dark .list-title-row h1,.lyra-workspace.theme-dark .chat-copy strong {color:#e4f5ef;}
+.lyra-workspace.theme-dark .chat-header-info span,.lyra-workspace.theme-dark .chat-preview {color:#b9cdc7;}
+@media(max-width:700px){.app-shell.lyra-workspace.lyra-messages-view {min-height:0;}.lyra-workspace.lyra-messages-view .chat-list-panel {min-height:0;}.lyra-workspace.lyra-messages-view .conversation-panel {min-height:0;}.lyra-workspace .brand {margin-bottom:14px;}.lyra-workspace .nav-item {padding:0;justify-content:center;}.lyra-workspace .sidebar-nav {margin-top:12px;}.lyra-workspace .chat-header-info small {max-height:30px;overflow:auto;}}
+/* Directory redesign: shared mint palette, real contact data. */
+.lyra-workspace .contact-nav-panel,.lyra-workspace .directory-panel{min-height:0;min-width:0;height:100%;border:1px solid #e3e9e8;border-radius:12px;overflow:hidden}
+.lyra-workspace:not(.theme-dark) .contact-nav-panel{background:linear-gradient(160deg,#fff,#f3f6f8)}
+.lyra-workspace .contact-nav-header{display:flex;align-items:center;justify-content:space-between;padding:24px 18px 18px}
+.lyra-workspace .contact-nav-header h1,.lyra-workspace .directory-title-row h2{font-size:26px;font-weight:750;letter-spacing:-.7px;margin:0}
+.lyra-workspace .contact-nav-option{border-radius:14px;min-height:68px}
+.lyra-workspace:not(.theme-dark) .contact-nav-option.is-active{background:#dff4ed;color:#075d4e}
+.lyra-workspace:not(.theme-dark) .contact-nav-option.is-active .contact-option-icon,.lyra-workspace:not(.theme-dark) .contact-option-count{background:#ccefe3;color:#075d4e}
+.lyra-workspace .directory-header{padding:22px 24px 18px}
+.lyra-workspace .directory-search{height:48px;border-radius:13px}
+.lyra-workspace .directory-toolbar{flex-wrap:wrap;justify-content:flex-start;gap:8px;margin-top:18px}
+.directory-filters{display:flex;flex:1;flex-wrap:wrap;gap:8px}
+.directory-filter,.directory-primary,.directory-icon,.directory-actions button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid #e1e8e7;border-radius:12px;padding:10px 14px;background:#f3f7f7;color:#173c36;font:inherit;cursor:pointer;white-space:nowrap}
+.directory-filter{border-radius:24px;font-size:13px}.directory-filter.active,.directory-primary{background:linear-gradient(135deg,#07836b,#00584b);color:#fff;border-color:transparent;font-weight:650}.directory-primary{font-size:14px}.directory-icon,.directory-actions button{width:44px;height:44px;padding:0;background:#e6f6f0;color:#075e50;font-size:20px}.directory-filter:disabled,.directory-actions button:disabled{opacity:.48;cursor:not-allowed}
+.lyra-workspace .directory-sort{border-radius:12px;min-height:38px}.lyra-workspace .directory-rows{padding:10px 24px 24px}.lyra-workspace .directory-letter{font-size:15px;margin:12px 0 8px}.lyra-workspace .directory-entry{border:1px solid #e0e9e7;border-radius:15px;padding:12px 14px;margin-bottom:8px;min-height:76px}.lyra-workspace:not(.theme-dark) .directory-entry{background:#f5faf9}.lyra-workspace .directory-avatar{width:52px;height:52px;background:linear-gradient(135deg,#139e83,#076052)!important;color:white;font-size:17px}.lyra-workspace .directory-entry-copy strong{font-size:17px}.lyra-workspace .directory-entry-copy span{display:flex;align-items:center;gap:6px;font-size:13px}.directory-presence{display:inline-block;width:9px;height:9px;border-radius:50%;background:#a8b0b7;flex:none}.directory-presence.online{background:#12c83d}.directory-actions{display:flex;gap:8px}.lyra-workspace .directory-empty{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:12px;margin:0;padding:24px;text-align:center}.directory-empty-art{display:grid;place-items:center;width:110px;height:96px;border-radius:26px;background:#e0f8ef;color:#08a77e;font-size:48px;box-shadow:-12px 12px 0 #bce9da80,12px 12px 0 #d2eee680;margin-bottom:14px}.directory-empty h2{font-size:24px;color:inherit;margin:0}.directory-empty p{max-width:340px;line-height:1.6;margin:0 0 8px}.theme-dark .directory-filter,.theme-dark .directory-icon,.theme-dark .directory-actions button{background:#203b38;border-color:#36534f;color:#bde8dc}.theme-dark .directory-filter.active{background:#08715c;color:white}.theme-dark .contact-nav-option.is-active{background:#204d43;color:#bde8dc}.theme-dark .directory-entry{background:#172b2b;border-color:#34504b}.theme-dark .directory-empty-art{background:#214c42;color:#7ce4c2;box-shadow:none}
+@media(max-width:700px){.lyra-workspace .directory-header,.lyra-workspace .directory-rows{padding:12px}.lyra-workspace .directory-title-row h2{font-size:19px}.directory-actions{gap:3px}.directory-actions button{width:32px;height:32px;font-size:15px}.lyra-workspace .directory-entry{padding:8px;gap:8px}.lyra-workspace .directory-avatar{width:38px;height:38px}.lyra-workspace .directory-entry-copy strong{font-size:14px}.directory-primary{padding:8px;font-size:12px}.directory-filter{padding:7px 9px}}
+
+/* Directory typography: match the messaging page, without changing layout or logic. */
+.lyra-workspace .contact-nav-panel,.lyra-workspace .directory-panel {font-family:var(--lyra-font,inherit);}
+.lyra-workspace .contact-nav-header h1,.lyra-workspace .directory-title-row h2 {font-family:var(--lyra-font,inherit);font-size:29px;font-weight:800;line-height:1.3;letter-spacing:-.04em;}
+.lyra-workspace .contact-option-copy strong,.lyra-workspace .directory-entry-copy strong {font-size:16px;font-weight:750;line-height:1.3;letter-spacing:-.15px;}
+.lyra-workspace .contact-option-copy small,.lyra-workspace .directory-entry-copy span,.lyra-workspace .directory-empty p {font-size:13px;font-weight:500;line-height:1.45;}
+.lyra-workspace .directory-search input {font-family:inherit;font-size:13px;font-weight:500;line-height:1.45;}
+.lyra-workspace .directory-filter,.lyra-workspace .directory-sort,.lyra-workspace .directory-group-open {font-family:inherit;font-size:13px;font-weight:700;line-height:1.3;letter-spacing:-.1px;}
+.lyra-workspace .directory-primary {font-family:inherit;font-size:14px;font-weight:800;line-height:1.3;letter-spacing:-.1px;}
+.lyra-workspace .contact-option-count,.lyra-workspace .directory-letter {font-size:12px;font-weight:650;line-height:1.3;}
+.lyra-workspace .directory-empty h2 {font-size:20px;font-weight:800;line-height:1.3;letter-spacing:-.35px;}
+@media(max-width:700px){.lyra-workspace .contact-nav-header h1,.lyra-workspace .directory-title-row h2{font-size:19px;}.lyra-workspace .contact-option-copy strong,.lyra-workspace .directory-entry-copy strong{font-size:14px;}.lyra-workspace .directory-primary{font-size:12px;}}
+/* Group and call workspace, aligned with messaging typography. */
+.lyra-workspace .lyra-group-dashboard{display:flex;flex:1;flex-direction:column;min-height:0;padding:0;overflow:auto;background:transparent;}
+.lyra-workspace .lyra-groups-heading{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;padding:22px 24px;border-bottom:1px solid #8da9a526;margin:0;}
+.lyra-section-heading,.lyra-section-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}.lyra-section-heading>i{font-size:32px;color:#07836b;}.lyra-workspace .lyra-groups-heading h1{font-size:29px;font-weight:800;letter-spacing:-.04em;line-height:1.3;margin:0;color:inherit;}.lyra-workspace .lyra-groups-heading p{font-size:13px;margin:4px 0 0;line-height:1.45;}.lyra-workspace .lyra-groups-list-header,.lyra-workspace .lyra-groups-toolbar,.lyra-workspace .lyra-groups-grid{margin:16px 24px;}.lyra-workspace .lyra-group-dashboard [hidden]{display:none!important;}
+.lyra-workspace .lyra-groups-empty,.lyra-workspace .lyra-call-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;min-height:260px;border:0;background:transparent;color:inherit;}.lyra-section-art{display:grid;place-items:center;width:132px;height:112px;border-radius:32px;background:#e0f8ef;color:#07836b;font-size:58px;box-shadow:-12px 12px 0 #bce9da80,12px 12px 0 #d2eee680;margin-bottom:16px;}.lyra-workspace .lyra-groups-empty strong,.lyra-call-empty h2{font-size:20px;font-weight:800;line-height:1.3;color:inherit;margin:0;}.lyra-workspace .lyra-groups-empty p,.lyra-call-empty p,.lyra-call-empty small{font-size:13px;line-height:1.5;color:inherit;opacity:.75;max-width:440px;margin:0;}.lyra-workspace .lyra-groups-empty button{font:inherit;font-size:14px;font-weight:800;padding:12px 24px;border-radius:13px;background:#08715c;color:white;}.lyra-call-directory .compose-button:disabled,.lyra-call-empty button:disabled,.lyra-call-contact button:disabled{opacity:.55;cursor:not-allowed;}.lyra-call-contact{display:flex;align-items:center;gap:10px;padding:12px;border-bottom:1px solid #8da9a526;}.lyra-call-contact strong{flex:1;font-size:16px;}.theme-dark .lyra-section-art{background:#214c42;color:#7ce4c2;box-shadow:none;}.lyra-workspace .lyra-call-directory .search-box{margin-top:10px;}.lyra-workspace .lyra-call-directory .list-title-row h1{font-size:29px;font-weight:800;letter-spacing:-.04em;}.lyra-workspace .lyra-call-directory .list-title-row{gap:6px;}.lyra-call-directory .compose-button{width:42px;min-width:42px;height:42px;}.lyra-call-directory .lyra-section-actions{gap:6px;}
+@media(max-width:700px){.lyra-workspace .lyra-groups-heading{padding:12px;flex-wrap:wrap;}.lyra-workspace .lyra-groups-heading h1,.lyra-workspace .lyra-call-directory .list-title-row h1{font-size:19px;}.lyra-section-art{width:80px;height:72px;font-size:36px;}.lyra-workspace .lyra-groups-empty,.lyra-workspace .lyra-call-empty{min-height:180px;padding:12px;}.lyra-workspace .lyra-groups-list-header,.lyra-workspace .lyra-groups-toolbar,.lyra-workspace .lyra-groups-grid{margin:10px;}}
+
+/* Group/call layout refinement: full-width header and uncluttered empty states. */
+.lyra-workspace .conversation-panel > .lyra-group-dashboard,
+.lyra-workspace .conversation-panel > .lyra-call-empty {width:100%;max-width:none;align-self:stretch;box-sizing:border-box;}
+.lyra-workspace:not(.theme-dark) .conversation-panel > .lyra-group-dashboard,
+.lyra-workspace:not(.theme-dark) .conversation-panel > .lyra-call-empty {background:#fff;color:#14212c;}
+.lyra-workspace .lyra-groups-heading {width:100%;box-sizing:border-box;flex-shrink:0;padding:24px 28px;}
+.lyra-workspace .lyra-groups-heading .lyra-section-heading {flex:1;min-width:0;}
+.lyra-workspace .lyra-groups-heading .lyra-section-actions {margin-left:auto;justify-content:flex-end;}
+.lyra-workspace .lyra-groups-empty,.lyra-workspace .lyra-call-empty {gap:16px;padding:24px 24px clamp(24px,10vh,100px);}
+.lyra-workspace .lyra-section-art {width:164px;height:138px;font-size:70px;margin-bottom:18px;}
+.lyra-workspace .lyra-groups-empty strong,.lyra-workspace .lyra-call-empty h2 {font-size:26px;letter-spacing:-.025em;}
+.lyra-workspace .lyra-groups-empty p,.lyra-workspace .lyra-call-empty p {font-size:15px;max-width:520px;opacity:.85;}
+.lyra-workspace .lyra-groups-empty button,.lyra-workspace .lyra-call-empty button {min-height:48px;padding:12px 22px;font-size:14px;border-radius:13px;}
+@media(max-width:700px){.lyra-workspace .lyra-groups-heading{padding:12px;}.lyra-workspace .lyra-groups-empty,.lyra-workspace .lyra-call-empty{padding:16px;gap:10px;}.lyra-workspace .lyra-section-art{width:88px;height:76px;font-size:40px;margin-bottom:6px;}.lyra-workspace .lyra-groups-empty strong,.lyra-workspace .lyra-call-empty h2{font-size:20px;}.lyra-workspace .lyra-groups-empty p,.lyra-workspace .lyra-call-empty p{font-size:13px;}}
+
+/* Settings: shared Lyra typography and full-width profile layout. */
+.lyra-workspace:has(.lyra-settings-page){grid-template-columns:clamp(230px,16.4vw,275px) minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr);}
+.lyra-workspace .lyra-settings-page{height:100%;min-height:0;padding:24px 28px 32px;background:#f7f9fa;color:#14212c;font-family:var(--lyra-font);}
+.lyra-settings-top,.lyra-settings-layout{max-width:none;margin-left:0;margin-right:0;}
+.lyra-settings-top{margin-bottom:24px;}.lyra-workspace .lyra-settings-top h1{font-size:29px;display:flex;align-items:center;gap:12px;margin:0 0 5px;}.lyra-settings-top p{font-size:14px;color:#596773;}.lyra-back-to-chat{padding:9px 12px;}
+.lyra-settings-layout{grid-template-columns:minmax(210px,25%) minmax(0,1fr);gap:26px;}.lyra-settings-menu{background:transparent;border:0;box-shadow:none;padding:5px 0;gap:8px;}.lyra-settings-menu>button{padding:17px 15px;gap:14px;color:inherit;}.lyra-settings-menu>button.selected{background:#dff5ed;color:#075c4b;}.lyra-settings-menu>button>i{font-size:23px;}.lyra-settings-menu>button span{flex:1;min-width:0;gap:3px;}.lyra-settings-menu strong{font-size:16px;font-weight:750;}.lyra-settings-menu small{font-size:13px;color:#596773;}.lyra-settings-menu>button .lyra-settings-chevron{font-size:14px;}.lyra-settings-menu-footer{border:0;padding:0;margin-top:20px;}.lyra-settings-menu-footer button{font-size:16px;padding:16px;background:#fcebed;color:#b42335;}.lyra-settings-menu-footer i{font-size:22px;}
+.lyra-settings-content{border-radius:16px;border-color:#e2e8e7;box-shadow:0 3px 10px #123b3010;}.lyra-profile-cover{height:112px;background:linear-gradient(115deg,#034346,#007c67);}.lyra-profile-cover-shape{right:-70px;bottom:-140px;width:550px;height:240px;border:48px solid #19aa902f;transform:rotate(-18deg);background:#16b49820;}.lyra-profile-summary{margin-top:-43px;padding:0 26px 15px;gap:18px;}.lyra-profile-photo{width:106px;height:106px;background:linear-gradient(135deg,#22b594,#08715c);font-size:32px;}.lyra-profile-photo>i{background:#d4f3e8;width:33px;height:33px;font-size:16px;}.lyra-profile-summary h2{font-size:22px;font-weight:800;}.lyra-profile-summary p{font-size:14px;color:#596773;}.lyra-photo-change{background:transparent;border-color:#29977e;font-size:14px;padding:11px 15px;}.lyra-profile-fields{padding:22px 26px;}.lyra-profile-fields h3{font-size:20px;font-weight:800;}.lyra-profile-fields>p,.lyra-settings-card>p{font-size:14px;color:#596773;margin-bottom:18px;}.lyra-field-grid{gap:16px 22px;}.lyra-field-grid label{font-size:14px;color:inherit;gap:6px;position:relative;}.lyra-field-grid input,.lyra-field-grid textarea{box-sizing:border-box;font-size:14px;font-weight:500;background:#fff;border-color:#dce3e5;color:#14212c;min-height:42px;padding:10px 13px;}.lyra-field-grid textarea{background:#f8fafb;min-height:96px;padding-bottom:26px;}.lyra-bio-count{position:absolute;bottom:8px;right:12px;font-size:12px;font-weight:500;color:#687780;pointer-events:none;}.lyra-field-icon{position:relative;display:block;}.lyra-field-icon i{position:absolute;left:13px;top:50%;transform:translateY(-50%);font-size:16px;color:#596773;pointer-events:none;}.lyra-field-icon input{padding-left:39px;}.lyra-field-icon.right i{left:auto;right:13px;}.lyra-field-icon.right input{padding-left:13px;padding-right:36px;}.lyra-settings-bottom{padding:18px 26px;gap:14px;}.lyra-settings-bottom>p{max-width:none;flex:1;min-width:180px;font-size:12px;color:#596773;}.lyra-settings-save{font-size:14px;padding:13px 18px;background:#08715c;}.lyra-preference strong,.lyra-appearance-choice strong{font-size:16px;}.lyra-preference small,.lyra-appearance-choice small{font-size:13px;}.lyra-settings-card h2{font-size:22px;}
+.lyra-workspace.theme-dark .lyra-settings-menu{background:transparent;border:0;}.lyra-workspace.theme-dark .lyra-settings-page{background:#101b22;color:#edf5f0;}.lyra-workspace.theme-dark .lyra-settings-menu small,.lyra-workspace.theme-dark .lyra-profile-fields>p,.lyra-workspace.theme-dark .lyra-settings-card>p,.lyra-workspace.theme-dark .lyra-settings-bottom>p,.lyra-workspace.theme-dark .lyra-bio-count,.lyra-workspace.theme-dark .lyra-field-icon i{color:#b2c4be;}.lyra-workspace.theme-dark .lyra-photo-change{color:#a5e6cf;}.lyra-workspace.theme-dark .lyra-profile-photo{border-color:#1e2b32;}.lyra-workspace.theme-dark .lyra-profile-summary,.lyra-workspace.theme-dark .lyra-preference{border-color:#354842;}
+@media(max-width:1100px){.lyra-workspace:has(.lyra-settings-page){grid-template-columns:68px minmax(0,1fr)!important;}.lyra-settings-layout{grid-template-columns:minmax(180px,25%) minmax(0,1fr);gap:16px;}.lyra-settings-menu{flex-direction:column;}.lyra-settings-menu>button{width:100%;min-width:0;}.lyra-workspace .lyra-settings-page{padding:20px;}}
+@media(max-width:760px){.lyra-settings-layout{grid-template-columns:minmax(0,1fr);}.lyra-settings-menu{flex-direction:row;flex-wrap:wrap;}.lyra-settings-menu>button{flex:1 1 150px;}.lyra-settings-menu-footer{margin:0;flex:1 1 150px;}.lyra-field-grid,.lyra-appearance-choices{grid-template-columns:minmax(0,1fr);}.lyra-profile-summary{flex-wrap:wrap;}.lyra-photo-change{margin-top:0;}.lyra-workspace .lyra-settings-page{padding:12px;}.lyra-settings-top{flex-direction:row;}.lyra-profile-fields,.lyra-settings-card,.lyra-settings-bottom{padding:16px;}}
+
+/* Settings refinement: shared workspace typography and account popover. */
+.lyra-workspace .lyra-settings-page{background:linear-gradient(125deg,#f8fafb,#f0f6f8);padding:24px 26px 32px;}
+.lyra-settings-top{margin-bottom:28px;}
+.lyra-settings-layout{grid-template-columns:minmax(210px,27%) minmax(0,1fr);gap:16px;}
+.lyra-workspace .lyra-settings-menu{background:#fff;border:1px solid #e8edef;border-radius:16px;padding:12px;gap:0;box-shadow:0 5px 18px #163a3008;}
+.lyra-settings-menu>button{padding:13px 12px;min-height:68px;border-radius:9px;}
+.lyra-settings-menu>button:not(.selected){border-bottom:1px solid #f0f2f3;}
+.lyra-settings-menu-footer{margin-top:14px;padding:0;}
+.lyra-settings-menu-footer button{padding:13px 12px;border-radius:9px;}
+.lyra-profile-cover{height:94px;background:linear-gradient(115deg,#034346,#00866f);}
+.lyra-profile-cover-shape{right:-8%;bottom:-190px;width:68%;height:280px;border:44px solid #16b49845;transform:rotate(-20deg);background:#005c5838;}
+.lyra-profile-cover:after{content:"";position:absolute;right:-12%;bottom:-175px;width:56%;height:230px;border-radius:50%;background:#008b7040;transform:rotate(-18deg);}
+.lyra-profile-summary{margin-top:-40px;padding:0 26px 12px;}
+.lyra-profile-photo{width:100px;height:100px;}
+.lyra-profile-fields{padding:18px 26px;}
+.lyra-field-grid{gap:14px 22px;}
+.lyra-field-grid textarea{min-height:84px;}
+.lyra-settings-bottom{padding:17px 26px;}
+.lyra-settings-local-note{display:flex;align-items:center;gap:10px;}
+.lyra-settings-local-note>i{font-size:19px;flex-shrink:0;}
+.lyra-settings-bottom .lyra-settings-local-note>span{color:inherit;font-size:12px;}
+.lyra-workspace .profile-menu{width:190px;padding:6px;bottom:calc(100% + 18px);right:-5px;border-radius:12px;box-shadow:0 8px 24px #002c3830;z-index:50;}
+.lyra-workspace .profile-menu button{width:100%;display:flex;align-items:center;gap:9px;white-space:normal;text-align:left;border-radius:8px;padding:10px;font-size:13px;line-height:1.4;}
+.lyra-workspace .profile-menu .settings-logout{background:#fcebed;color:#b42335;}
+.lyra-workspace .profile-menu .settings-logout svg{width:18px;height:18px;flex-shrink:0;}
+.lyra-workspace.theme-dark .lyra-settings-menu{background:#1e2b32;border-color:#34444a;}
+.lyra-workspace.theme-dark .lyra-settings-menu>button:not(.selected){border-color:#34444a;}
+.lyra-workspace.theme-dark .profile-menu .lyra-account-menu-item{color:#d8e8e2;}
+.lyra-workspace.theme-dark .profile-menu .lyra-account-menu-item:hover{background:#29443e;}
+.lyra-workspace.theme-dark .profile-menu .settings-logout{background:#482a30;color:#ffb5bc;}
+@media(max-width:1100px){.lyra-settings-layout{grid-template-columns:minmax(180px,27%) minmax(0,1fr);}.lyra-workspace .lyra-settings-page{padding:20px;}}
+@media(max-width:760px){.lyra-settings-layout{grid-template-columns:minmax(0,1fr);}.lyra-workspace .lyra-settings-menu{gap:6px;}.lyra-settings-menu>button{min-height:56px;}.lyra-workspace .lyra-settings-page{padding:12px;}.lyra-profile-fields,.lyra-settings-bottom{padding:16px;}.lyra-workspace .profile-menu{right:auto;left:0;}}
+/* Folder workspace */
+.lyra-folder-nav,.lyra-folder-main{min-width:0;min-height:0;overflow:auto;background:#fff;color:#14212c;padding:24px;display:flex;flex-direction:column;gap:18px;border:1px solid #e5ebea;border-radius:16px;}
+.lyra-folder-nav{padding:22px 16px}.lyra-folder-nav header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.lyra-folder-nav h1{font-size:29px;letter-spacing:-.04em;margin:0;font-weight:800}.lyra-folder-nav p,.folder-banner p{font-size:13px;margin:7px 0 0;line-height:1.5}.folder-primary,.folder-outline,.folder-banner-actions button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid transparent;border-radius:12px;padding:12px 16px;font:inherit;font-size:14px;font-weight:700;cursor:pointer}.folder-primary{background:linear-gradient(120deg,#07594e,#07977b);color:white}.folder-square{padding:0;width:44px;height:44px;flex:none;font-size:20px}.folder-outline{background:transparent;color:#08715c;border-color:#55a995}.folder-search{display:flex;align-items:center;gap:10px;background:#f2f5f6;border:1px solid #e0e7e7;border-radius:12px;padding:12px;color:#52616c;min-width:0}.folder-search input{width:100%;min-width:0;border:0;background:transparent;color:inherit;outline:none;font:inherit;font-size:13px}.folder-nav-list,.folder-chat-list{display:flex;flex-direction:column;gap:3px}.folder-nav-row,.folder-chat-row{display:flex;align-items:center;gap:14px;text-align:left;width:100%;background:transparent;color:inherit;border:0;border-bottom:1px solid #8da9a526;padding:12px 10px;cursor:pointer;min-width:0}.folder-nav-row.active,.folder-nav-row:hover,.folder-chat-row:hover{background:#dff4ed;border-radius:12px}.folder-tile{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;flex:none;font-size:23px;font-weight:700}.folder-nav-row>span:nth-child(2),.folder-chat-row>span:nth-child(2){flex:1;min-width:0}.folder-nav-row strong,.folder-chat-row strong{display:block;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.folder-nav-row small,.folder-chat-row small{display:block;font-size:13px;opacity:.75;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.folder-chat-row time{font-size:13px;opacity:.75;flex:none}.lyra-folder-main{margin:0;padding:24px;gap:20px}.folder-banner{display:flex;align-items:center;gap:20px;padding:26px;border-radius:16px;background:radial-gradient(ellipse at 100% 130%,#159d8277 0 40%,transparent 41%),linear-gradient(120deg,#004447,#087b67);color:white}.folder-banner-icon{display:grid;place-items:center;width:72px;height:72px;border-radius:20px;background:#dff5eb;color:#07836b;font-size:36px;flex:none}.folder-banner h2{font-size:29px;margin:0;overflow-wrap:anywhere}.folder-banner>div:nth-child(2){flex:1;min-width:0}.folder-banner-actions{display:flex;gap:8px}.folder-banner-actions button{background:#ffffff0e;color:white;border-color:#ffffff55;width:42px;height:42px;padding:0;font-size:18px}.folder-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.folder-toolbar .folder-search{flex:1}.folder-toolbar select{font:inherit;font-size:13px;padding:12px;border:1px solid #dce5e3;border-radius:12px;background:transparent;color:inherit}.folder-empty{flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;text-align:center}.folder-empty h2{font-size:26px;margin:0}.folder-empty p,.folder-empty-text{font-size:14px;opacity:.75;text-align:center}.folder-modal{position:fixed;inset:0;background:#0006;z-index:1000;display:grid;place-items:center;padding:16px}.folder-modal form{background:#fff;color:#14212c;border-radius:16px;padding:24px;width:min(440px,100%);max-height:85vh;overflow:auto;display:grid;gap:16px}.folder-modal h2{margin:0;font-size:20px}.folder-modal label{display:grid;gap:8px;font-size:14px}.folder-modal input:not([type=checkbox]){padding:12px;border:1px solid #ccd8d5;border-radius:10px;font:inherit;color:inherit;background:transparent}.folder-colors{display:flex;gap:10px}.folder-colors button{width:32px;height:32px;border:0;border-radius:50%;color:white;cursor:pointer}.folder-picker{max-height:40vh;overflow:auto;display:grid;gap:12px}.folder-picker label{display:flex;align-items:center}.theme-dark .lyra-folder-nav,.theme-dark .lyra-folder-main,.theme-dark .folder-modal form{background:#18282d;color:#e5f3ef;border-color:#34444a}.theme-dark .folder-search,.theme-dark .folder-nav-row.active,.theme-dark .folder-nav-row:hover,.theme-dark .folder-chat-row:hover{background:#25443e;color:#d9eee7;border-color:#36534f}.theme-dark .folder-outline{color:#a5e6cf}.theme-dark .folder-toolbar select option{background:#18282d}@media(max-width:900px){.lyra-folder-nav,.lyra-folder-main{padding:12px}.folder-banner{padding:16px;flex-wrap:wrap}.folder-banner h2,.lyra-folder-nav h1{font-size:22px}}@media(max-width:700px){.lyra-workspace:has(.lyra-folder-nav:not(.favorite-nav)){grid-template-columns:60px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.lyra-workspace:has(.lyra-folder-nav:not(.favorite-nav)) .sidebar{grid-row:1/3;height:100%}.lyra-folder-nav{grid-column:2;max-height:35vh}.lyra-folder-main{grid-column:2}.folder-banner-icon{width:48px;height:48px;font-size:24px}.folder-banner-actions{gap:4px}.folder-toolbar .folder-search{flex-basis:100%}}
+
+/* Folder and favorite workspace: shared dimensions and typography. */
+@media(min-width:1281px){.lyra-workspace.lyra-folders-view,.lyra-workspace.lyra-favorites-view{grid-template-columns:clamp(220px,15.2vw,275px) clamp(330px,25vw,420px) minmax(0,1fr);}}
+.lyra-workspace .lyra-folder-nav{padding:26px 20px;gap:22px;border-radius:0 16px 16px 0;}
+.lyra-workspace .lyra-folder-nav header{flex-wrap:wrap;position:relative;}
+.lyra-workspace .lyra-folder-nav header>div{width:100%;min-width:0;}
+.lyra-workspace .lyra-folder-nav header:has(.folder-square) h1{padding-right:52px;}
+.lyra-workspace .lyra-folder-nav header .folder-square{position:absolute;right:0;top:0;}
+.lyra-workspace .lyra-folder-nav h1{line-height:1.3;display:flex;align-items:center;gap:10px;}
+.lyra-workspace .lyra-folder-nav p{font-size:14px;line-height:1.5;margin-top:9px;}
+.lyra-workspace .lyra-folder-main{padding:0 24px 24px;gap:20px;}
+.lyra-folder-main>.folder-banner{margin:clamp(20px,5vh,65px) -24px 0;border-radius:16px 16px 0 0;min-height:128px;}
+.folder-banner,.lyra-workspace .favorite-chat-window .chat-window-header{background:radial-gradient(ellipse at 100% 145%,#159d8277 0 48%,transparent 49%),linear-gradient(120deg,#004447,#087b67);}
+.lyra-workspace .folder-empty{gap:14px;padding:24px;}
+.lyra-workspace .folder-empty h2{font-size:26px;line-height:1.3;}
+.lyra-workspace .folder-empty p{font-size:15px;margin:0;line-height:1.6;}
+.lyra-workspace .folder-empty .folder-primary{min-height:46px;margin-top:8px;}
+.favorite-row{display:flex;align-items:center;border-bottom:1px solid #8da9a526;min-width:0;padding:8px 6px;gap:4px;}
+.favorite-row.active,.favorite-row:hover{background:#dff4ed;border-radius:12px;}
+.favorite-select{display:flex;align-items:center;gap:12px;flex:1;min-width:0;text-align:left;border:0;background:transparent;color:inherit;cursor:pointer;padding:5px;}
+.favorite-copy{flex:1;min-width:0;}.favorite-copy strong,.favorite-copy small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}.favorite-copy strong{font-size:16px;}.favorite-copy small,.favorite-select time{font-size:13px;opacity:.8;}.favorite-copy small{margin-top:5px;}.favorite-select time{flex:none;}.favorite-star{border:0;background:transparent;color:#07836b;font-size:20px;padding:8px;cursor:pointer;}
+.lyra-workspace.lyra-favorites-view .conversation-panel{background:#fff;overflow:hidden;}
+.lyra-workspace .favorite-chat-window{margin-top:clamp(20px,5vh,65px);border-radius:16px 16px 0 0;overflow:hidden;}
+.lyra-workspace .favorite-chat-window .chat-window-header{min-height:128px;color:white;box-shadow:none;padding:24px;}
+.lyra-workspace .favorite-chat-window .chat-header-info h2,.lyra-workspace .favorite-chat-window .chat-header-info span,.lyra-workspace .favorite-chat-window .chat-header-info small{color:white;}.lyra-workspace .favorite-chat-window .chat-header-info h2{font-size:29px;}.favorite-gold{color:#ffd45b;font-size:22px;}
+.lyra-workspace .favorite-chat-window .chat-window-header .chat-avatar{width:72px;height:72px;border-radius:20px;}
+.lyra-workspace .favorite-chat-window .chat-header-actions>.chat-circle-btn,.lyra-workspace .favorite-chat-window .chat-tools-trigger,.lyra-workspace .favorite-chat-window .lyra-header-more>summary{background:#ffffff12;color:white;border:1px solid #ffffff55;}
+.favorite-tabs{display:flex;gap:12px;padding:18px 24px;border-bottom:1px solid #8da9a526;flex-wrap:wrap;}.favorite-tabs button{border:1px solid #dce5e3;border-radius:12px;padding:12px 16px;background:transparent;color:inherit;font:inherit;font-size:14px;font-weight:700;cursor:pointer;}.favorite-tabs button.active{background:linear-gradient(120deg,#07594e,#07977b);color:white;border-color:transparent;}
+.theme-dark .favorite-row.active,.theme-dark .favorite-row:hover{background:#25443e;}.theme-dark .favorite-star{color:#8be1c5;}.lyra-workspace.theme-dark.lyra-favorites-view .conversation-panel{background:#18282d;}
+@media(max-width:900px){.lyra-workspace .lyra-folder-nav{padding:16px 12px;}.lyra-workspace .favorite-chat-window .chat-header-info h2{font-size:20px;}.lyra-workspace .favorite-chat-window .chat-window-header{padding:12px;min-height:90px;}.lyra-workspace .favorite-chat-window .chat-window-header .chat-avatar{width:44px;height:44px;}.favorite-tabs{padding:12px;gap:6px;}.favorite-tabs button{padding:8px;}.favorite-select{gap:6px;}.favorite-select time{display:none;}}
+@media(max-width:700px){.lyra-workspace.lyra-favorites-view .favorite-nav{grid-column:2;max-height:none;}.lyra-workspace.lyra-favorites-view.lyra-chat-selected .favorite-nav{display:none;}.lyra-workspace .favorite-chat-window{margin-top:0;}.lyra-workspace .lyra-folder-main{padding:0 12px 12px;}.lyra-folder-main>.folder-banner{margin:12px -12px 0;}.lyra-workspace .folder-empty h2{font-size:20px;}}
+.lyra-workspace:not(.theme-dark) .favorite-chat-window .chat-window-header{background:radial-gradient(ellipse at 100% 145%,#159d8277 0 48%,transparent 49%),linear-gradient(120deg,#004447,#087b67);}
+@media(max-width:700px){.lyra-workspace.lyra-favorites-view .favorite-nav{height:100%;max-height:none;}.lyra-workspace.lyra-favorites-view.lyra-chat-selected .conversation-panel{grid-column:1;}}
+
+/* Shared sidebar: consistent alignment and responsive vertical rhythm. */
+.lyra-workspace .sidebar {
+  box-sizing:border-box; align-items:stretch; padding:28px 14px 16px;
+  border-radius:12px; min-width:0; min-height:0; gap:0;
+}
+.lyra-workspace .sidebar::before,.lyra-workspace .sidebar::after {border-radius:0 0 12px 12px;}
+.lyra-workspace .sidebar .brand {flex:none; height:48px; padding:0; margin:0 0 36px; gap:10px; justify-content:center; color:#fff;}
+.lyra-workspace .sidebar .brand .lyra-logo {width:36px;height:36px;flex:none;}
+.lyra-workspace .sidebar .brand span {font-size:23px;line-height:1.2;white-space:nowrap;}
+.lyra-workspace .sidebar-nav {margin:0; gap:6px; flex:0 1 auto; min-height:0; overflow-y:auto; scrollbar-width:thin;}
+.lyra-workspace .sidebar-nav > div {flex:none; min-width:0;}
+.lyra-workspace .sidebar .nav-item {box-sizing:border-box;display:flex;width:100%;height:48px;min-height:48px;padding:0 15px;gap:13px;justify-content:flex-start;border-radius:12px;font-size:15px;font-weight:650;line-height:1.3;}
+.lyra-workspace .sidebar .nav-item svg {width:23px;height:23px;flex:0 0 23px;stroke-width:1.8;}
+.lyra-workspace .sidebar .nav-item > span:first-of-type {white-space:nowrap;}
+.lyra-workspace .sidebar .nav-item.is-active {background:linear-gradient(105deg,#087b70,#29ac91);color:#fff;}
+.lyra-workspace .sidebar .nav-item:focus-visible,.lyra-workspace .sidebar .more-button:focus-visible {outline:2px solid #b8f8e5;outline-offset:-3px;}
+.lyra-workspace .sidebar .user-profile {box-sizing:border-box;flex:none;margin-top:auto;padding:10px 8px;gap:9px;width:100%;min-width:0;border:1px solid #ffffff30;border-radius:14px;background:#003d404d;}
+.lyra-workspace .sidebar .profile-avatar {width:44px;height:44px;font-size:15px;flex:0 0 44px;}
+.lyra-workspace .sidebar .profile-copy {min-width:0;gap:5px;}
+.lyra-workspace .sidebar .lyra-profile-name-button {flex:1;min-width:0;gap:3px;}
+.lyra-workspace .sidebar .lyra-profile-name-button strong,.lyra-workspace .sidebar .lyra-profile-name-button span {display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3;}
+.lyra-workspace .sidebar .lyra-profile-name-button strong {font-size:14px;}
+.lyra-workspace .sidebar .lyra-profile-name-button span {font-size:12px;}
+.lyra-workspace .sidebar .more-button {width:30px;height:30px;display:grid;place-items:center;padding:0;}
+@media(max-height:760px){.lyra-workspace .sidebar{padding-top:16px;padding-bottom:10px;}.lyra-workspace .sidebar .brand{margin-bottom:18px;}.lyra-workspace .sidebar-nav{gap:3px;}.lyra-workspace .sidebar .nav-item{height:44px;min-height:44px;}}
+@media(max-width:1050px){.lyra-workspace .sidebar{padding-inline:5px;align-items:center;}.lyra-workspace .sidebar .brand{width:100%;}.lyra-workspace .sidebar .brand span,.lyra-workspace .sidebar .nav-item > span:first-of-type,.lyra-workspace .sidebar .profile-copy{display:none!important;}.lyra-workspace .sidebar .nav-item{justify-content:center;padding:0;gap:0;}.lyra-workspace .sidebar .user-profile{justify-content:center;padding:5px 0;}.lyra-workspace .sidebar .profile-avatar{width:38px;height:38px;flex-basis:38px;}.lyra-workspace .sidebar .nav-unread-badge{position:absolute;top:2px;right:2px;}}

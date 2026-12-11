@@ -46,7 +46,7 @@ test('Stage1: queue shares one request channel for people and group histories',a
   await tick();
   assert.equal(outgoing().length,2);
   assert.equal(outgoing()[1].data.data.name,'Team');
-  assert.equal(outgoing()[1].data.event, 'GET_ROOM_CHAT_MES'); // API 9 đúng theo Excel
+  assert.equal(outgoing()[1].data.event, 'GET_ROOM_CHAT_MES'); // Event live đã xác nhận
   socket.receive({event:'GET_ROOM_CHAT_MES',status:'success',data:room});
   assert.equal((await roomPromise).messages[0].content,'Chào nhóm');
   disconnectLoginSession();

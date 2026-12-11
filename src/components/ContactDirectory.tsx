@@ -3,24 +3,27 @@ import { useSelector } from "react-redux";
 import type { RootState } from "../store/store";
 import type { ContactEntry } from "../types/contact";
 
+import { groupOwnership } from "../services/groupManagement";
+import { roomChatId } from "../services/roomChatProtocol";
+
 type DirectoryTab = "friends" | "groups";
 
 function normalize(value: string) {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("vi");
 }
 
-function DirectoryRows({ entries, isGroup, onOpenGroup }: { entries: ContactEntry[]; isGroup: boolean; onOpenGroup?: (entry: ContactEntry) => void }) {
-  let previousLetter = "";
-
+function DirectoryRows({ entries, isGroup, onOpenGroup, onOpenFriend, onCreateRoom, emptyDefault }: { onOpenFriend?: (entry: ContactEntry) => void; onCreateRoom?: () => void; emptyDefault: boolean; entries: ContactEntry[]; isGroup: boolean; onOpenGroup?: (entry: ContactEntry) => void }) {
   if (entries.length === 0) {
-    return <div className="directory-empty">Không tìm thấy {isGroup ? "nhóm" : "bạn bè"} phù hợp.</div>;
+    return <div className="directory-empty"><span className="directory-empty-art"><i className={`bi bi-${isGroup ? "people-fill" : "person-lines-fill"}`} /></span><h2>{emptyDefault ? (isGroup ? "Chưa có nhóm nào" : "Chưa có bạn bè") : "Không tìm thấy kết quả phù hợp"}</h2><p>{emptyDefault && isGroup ? "Tạo nhóm để trò chuyện, chia sẻ và kết nối với nhiều người cùng lúc." : "Thử thay đổi bộ lọc hoặc từ khóa tìm kiếm."}</p>{emptyDefault && isGroup && <button className="directory-primary" onClick={onCreateRoom}><i className="bi bi-plus-circle"/> Tạo nhóm ngay</button>}</div>;
   }
 
   return <div className="directory-rows">
-    {entries.map((entry) => {
+    {entries.map((entry, index) => {
       const letter = normalize(entry.name.charAt(0)).charAt(0).toLocaleUpperCase("vi");
+      const previousLetter = index > 0
+        ? normalize(entries[index - 1].name.charAt(0)).charAt(0).toLocaleUpperCase("vi")
+        : "";
       const showLetter = letter !== previousLetter;
-      previousLetter = letter;
 
       return <div key={entry.id}>
         {showLetter && <h3 className="directory-letter">{letter}</h3>}
@@ -31,9 +34,9 @@ function DirectoryRows({ entries, isGroup, onOpenGroup }: { entries: ContactEntr
           </span>
           <span className="directory-entry-copy">
             <strong>{entry.name}</strong>
-            <span>{entry.detail}</span>
+            <span>{isGroup ? entry.detail : <><i className={`directory-presence ${entry.online === true ? "online" : ""}`}/>{entry.online === true ? "Đang hoạt động" : entry.online === false ? "Ngoại tuyến" : "Chưa xác minh trạng thái"}</>}</span>
           </span>
-          {entry.online && <span className="directory-online-label">Đang hoạt động</span>}
+          {!isGroup && <div className="directory-actions"><button title="Nhắn tin" aria-label="Nhắn tin" onClick={() => onOpenFriend?.(entry)}><i className="bi bi-chat-dots"/></button><button disabled title="Máy chủ chưa hỗ trợ gọi thoại" aria-label="Gọi thoại"><i className="bi bi-telephone"/></button><button disabled title="Máy chủ chưa hỗ trợ gọi video" aria-label="Gọi video"><i className="bi bi-camera-video"/></button></div>}
           {isGroup && onOpenGroup && (
             <button type="button" className="directory-group-open" onClick={() => onOpenGroup(entry)}>
               <i className="bi bi-chat-dots" /> Mở nhóm
@@ -45,7 +48,10 @@ function DirectoryRows({ entries, isGroup, onOpenGroup }: { entries: ContactEntr
   </div>;
 }
 
-export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGroup}: {
+export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGroup, onOpenFriend, onAddFriend, currentUserId}: {
+  currentUserId: string;
+  onOpenFriend?: (entry: ContactEntry) => void;
+  onAddFriend?: () => void;
   onRefresh?: () => void;
   onCreateRoom?: () => void;
   onJoinRoom?: () => void;
@@ -56,6 +62,9 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
   const loading = useSelector((state: RootState) => state.contacts.loading);
   const error = useSelector((state: RootState) => state.contacts.error);
   const [activeTab, setActiveTab] = useState<DirectoryTab>("friends");
+  const history = useSelector((state: RootState) => state.messages.historyByChat);
+  const [filter, setFilter] = useState("all");
+  const role = (entry: ContactEntry) => groupOwnership(currentUserId, history[roomChatId(entry.name)]);
   const [query, setQuery] = useState("");
   const [ascending, setAscending] = useState(true);
   const entries = activeTab === "friends" ? friends : groups;
@@ -63,8 +72,9 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
     const normalizedQuery = normalize(query.trim());
     return entries
         .filter((entry) => normalize(entry.name).includes(normalizedQuery))
+        .filter(entry => filter === "all" || (filter === "online" && entry.online === true) || (filter === "offline" && entry.online === false) || (filter === "owner" && role(entry) === "owner") || (filter === "joined" && role(entry) === "non_owner"))
         .sort((a, b) => a.name.localeCompare(b.name, "vi", { sensitivity: "base" }) * (ascending ? 1 : -1));
-  }, [activeTab, ascending, query, entries]);
+  }, [ascending, query, entries, filter, history, currentUserId]);
 
   const isFriends = activeTab === "friends";
   const title = isFriends ? "Danh sách bạn bè" : "Danh sách nhóm";
@@ -72,15 +82,15 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
   return <>
     <section className="contact-nav-panel" aria-label="Chọn loại danh bạ">
       <header className="contact-nav-header">
-        <h1>Danh bạ</h1>
+        <h1>Danh bạ</h1><button className="directory-icon" title="Tìm người dùng" onClick={onAddFriend}><i className="bi bi-person-plus"/></button>
       </header>
       <div className="contact-nav-options">
-        <button className={`contact-nav-option ${isFriends ? "is-active" : ""}`} aria-pressed={isFriends} onClick={() => setActiveTab("friends")}>
+        <button className={`contact-nav-option ${isFriends ? "is-active" : ""}`} aria-pressed={isFriends} onClick={() => {setActiveTab("friends");setFilter("all");setQuery("");}}>
           <span className="contact-option-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.5a6.5 6.5 0 0 1 13 0V20M16 5a3.5 3.5 0 0 1 0 6.8M18 14a5 5 0 0 1 3.5 4.8V20"/></svg></span>
           <span className="contact-option-copy"><strong>Bạn bè</strong><small>Danh sách bạn bè</small></span>
           <span className="contact-option-count">{friends.length}</span>
         </button>
-        <button className={`contact-nav-option ${!isFriends ? "is-active" : ""}`} aria-pressed={!isFriends} onClick={() => setActiveTab("groups")}>
+        <button className={`contact-nav-option ${!isFriends ? "is-active" : ""}`} aria-pressed={!isFriends} onClick={() => {setActiveTab("groups");setFilter("all");setQuery("");}}>
           <span className="contact-option-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20v-1.5a6.5 6.5 0 0 1 13 0V20M16 15a5 5 0 0 1 5 5"/></svg></span>
           <span className="contact-option-copy"><strong>Nhóm</strong><small>Danh sách nhóm</small></span>
           <span className="contact-option-count">{groups.length}</span>
@@ -94,7 +104,7 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
           <div>
             <h2>{title}</h2>
           </div>
-          <span className="directory-total">{entries.length} {isFriends ? "bạn bè" : "nhóm"}</span>
+          <button className="directory-primary" onClick={isFriends ? onAddFriend : onCreateRoom}><i className={`bi bi-${isFriends ? "person-plus" : "plus-lg"}`}/> {isFriends ? "Thêm bạn bè" : "Tạo nhóm"}</button>
         </div>
         <label className="directory-search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
@@ -102,9 +112,9 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
           {query && <button type="button" onClick={() => setQuery("")} aria-label="Xóa tìm kiếm">×</button>}
         </label>
         <div className="directory-toolbar">
-          <button className="directory-sort" type="button" onClick={onRefresh} disabled={loading}>{loading ? 'Đang tải...' : 'Làm mới (API 5)'}</button>
-          {!isFriends && <><button className="directory-sort" type="button" onClick={onCreateRoom}><i className="bi bi-plus-circle"/> Tạo nhóm</button><button className="directory-sort" type="button" onClick={onJoinRoom}><i className="bi bi-box-arrow-in-right"/> Tham gia nhóm</button></>}
-          <span>{filteredEntries.length === entries.length ? `Tất cả ${isFriends ? "bạn bè" : "nhóm"}` : `Hiển thị ${filteredEntries.length}/${entries.length}`}</span>
+          <div className="directory-filters">{(isFriends ? [{id:"all",label:"Tất cả",count:friends.length},{id:"online",label:"Đang hoạt động",count:friends.filter(f=>f.online===true).length},{id:"offline",label:"Ngoại tuyến",count:friends.filter(f=>f.online===false).length},{id:"blocked",label:"Bị chặn",count:null}] : [{id:"all",label:"Tất cả",count:groups.length},{id:"owner",label:"Nhóm của tôi",count:groups.filter(g=>role(g)==="owner").length},{id:"joined",label:"Đã tham gia",count:groups.filter(g=>role(g)==="non_owner").length},{id:"invites",label:"Lời mời",count:null}]).map(item=><button key={item.id} className={`directory-filter ${filter===item.id?"active":""}`} disabled={item.count===null} title={item.count===null?"API chưa hỗ trợ danh sách này":undefined} onClick={()=>setFilter(item.id)}>{item.id==="online" || item.id==="offline" ? <i className={`directory-presence ${item.id==="online"?"online":""}`}/> : null}{item.label}{item.count!==null?` (${item.count})`:""}</button>)}</div>
+          <button className="directory-icon" title="Làm mới" onClick={onRefresh} disabled={loading}><i className="bi bi-arrow-clockwise"/></button>
+          {!isFriends && <button className="directory-sort" onClick={onJoinRoom}>Tham gia nhóm</button>}
           <button className="directory-sort" onClick={() => setAscending((value) => !value)} aria-label={`Sắp xếp ${ascending ? "Z đến A" : "A đến Z"}`}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14m0 0-4-4m4 4 4-4M16 5h5l-5 7h5m-5 7h5"/></svg>
             {ascending ? "A → Z" : "Z → A"}
@@ -112,7 +122,7 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
         </div>
       </header>
       {error && <p role="alert" className="login-error" style={{margin: '0 20px 10px'}}>{error}</p>}
-      <DirectoryRows entries={filteredEntries} isGroup={!isFriends} onOpenGroup={onOpenGroup} />
+      <DirectoryRows entries={filteredEntries} isGroup={!isFriends} onOpenGroup={onOpenGroup} onOpenFriend={onOpenFriend} onCreateRoom={onCreateRoom} emptyDefault={!query && filter === "all"} />
     </section>
   </>;
 }
