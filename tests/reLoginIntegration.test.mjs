@@ -50,6 +50,21 @@ test('LOGIN lưu mã được Backend cấp; socket được giữ mở', async 
   disconnectLoginSession();
 });
 
+test('LOGIN nhận response bọc trong data và vẫn giữ chính socket đã xác thực', async () => {
+  disconnectLoginSession();
+  const pending = loginAccount({username:'abc_01',password:'test-only'});
+  const socket = FakeSocket.instances.at(-1);
+  socket.open();
+  assert.deepEqual(socket.messages[0], {
+    action:'onchat',data:{event:'LOGIN',data:{user:'abc_01',pass:'test-only'}},
+  });
+  socket.receive({action:'onchat',data:{event:'LOGIN',status:'success',data:{RE_LOGIN_CODE:'nlu_wrapped'}}});
+  assert.deepEqual(await pending, {username:'abc_01',reLoginCode:'nlu_wrapped'});
+  assert.equal(getAuthenticatedSocket(), socket);
+  assert.equal(readLoginSession()?.reLoginCode, 'nlu_wrapped');
+  disconnectLoginSession();
+});
+
 test('F5: khôi phục từ sessionStorage, đổi mã và giữ socket vừa được xác thực', async () => {
   disconnectLoginSession();
   saveLoginSession({username:'abc_01',reLoginCode:'nlu_first'});

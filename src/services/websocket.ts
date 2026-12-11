@@ -12,7 +12,10 @@ type MessageCallback = (message: WebSocketMessage) => void;
 type LogCallback = (entry: ApiLogEntry) => void;
 type StatusCallback = (status: WebSocketState) => void;
 
-export const CHAT_WS_URL = (import.meta as ImportMeta & {env?: {VITE_CHAT_WS_URL?: string}}).env?.VITE_CHAT_WS_URL || 'wss://chat.longapp.io.vn/chat/chat';
+const configuredChatWsUrl = (import.meta as ImportMeta & {env?: {VITE_CHAT_WS_URL?: string}}).env?.VITE_CHAT_WS_URL?.trim();
+
+/** The frontend origin (localhost or deployed HTTPS) never changes the real API endpoint. */
+export const CHAT_WS_URL = configuredChatWsUrl || 'wss://chat.longapp.io.vn/chat/chat';
 
 export class WebSocketService {
     private socket: WebSocket | null = null;
