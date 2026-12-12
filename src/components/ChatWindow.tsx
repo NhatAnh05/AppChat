@@ -1,3 +1,4 @@
+import { clientId } from "../utils/clientId.ts";
 import {parseChatTime} from '../utils/chatTime';
 import {afterClear} from '../services/chatCustomization';
 import {themes,quickEmojis,type ChatCustomization,type ChatTheme} from '../services/chatCustomization';
@@ -24,7 +25,7 @@ import { groupOwnership, readableGroupError } from '../services/groupManagement.
 import { isHistoryUnsupported } from '../services/chatHistoryTransport.ts'
 import { collectLoadedMedia, humanText, isUserMessage, normalizeSearch } from '../services/messageWorkspace.ts'
 import { historyDisplayMessages, hasLinkedServerHistory } from '../services/chatHistoryReconciliation.ts';
-import { displayRoomRoster, observedRoomSenders } from '../services/roomRoster.ts';
+import { confirmedRoomMemberNames, displayRoomRoster, observedRoomSenders } from '../services/roomRoster.ts';
 import { HISTORY_REFRESH_MS } from '../services/chatRefreshPolicy.ts'
 
 type ChatWindowProps = {
@@ -96,8 +97,9 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
     const ownership=groupOwnership(currentUserId,history);
     const allMessages=useSelector((state:RootState)=>state.messages.messages);
     const knownGroup=useSelector((state:RootState)=>state.contacts.groups.some(g=>g.id.trim().toLowerCase()===chatName?.trim().toLowerCase()));
-    const displayMembers=chatKind==='group'?displayRoomRoster(members,currentUserId,knownGroup,roomOwner??reportedOwner):[];
+    const displayMembers=chatKind==='group'?displayRoomRoster(members,currentUserId,false,roomOwner??reportedOwner):[];
     const completeRoster=membersKnown && !membersLoading && !membersError && displayMembers.every(m=>m.source==='roster');
+    const selfVerified=confirmedRoomMemberNames(members,roomOwner??reportedOwner,history?.roomServerConfirmed===true).some(name=>name.toLowerCase()===currentUserId.trim().toLowerCase())&&!history?.error&&!membersLoading;
     const rosterLabel=completeRoster?`${displayMembers.length} thành viên`:displayMembers.length?`${displayMembers.length} thành viên đã biết${membersError||membersLoading?' · chưa cập nhật':''}`:membersKnown?'Chưa xác định số thành viên':'Nhóm trò chuyện';
     const observed=chatId&&chatKind==='group'?observedRoomSenders(allMessages,chatId,currentUserId,members).filter(name=>!displayMembers.some(member=>member.name.toLowerCase()===name.toLowerCase())):[];
 
@@ -157,7 +159,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
             for(const friend of recipients){
                 if(!isCurrentSession(session)||!store.getState().contacts.groups.some(g=>g.id.trim().toLowerCase()===roomName.trim().toLowerCase()))break;
                 if(!store.getState().contacts.friends.some(f=>f.id===friend.id))continue;
-                const content=makeRoomInviteMessage(roomName),sentAt=new Date().toISOString(),id=`local:${crypto.randomUUID()}`;
+                const content=makeRoomInviteMessage(roomName),sentAt=new Date().toISOString(),id=`local:${clientId()}`;
                 const known=store.getState().messages.messages.filter(m=>m.chatId===friend.id).map(m=>m.id);
                 dispatch(addMessage({id,chatId:friend.id,senderId:currentUserId,senderName:currentUserId,recipientId:friend.id,content,createdAt:sentAt,orderAt:sentAt,type:0,sendStatus:'pending',knownServerIds:known.filter(v=>! /^(local|live|ack|unverified):/.test(v))}));
                 setInviteIds(previous=>({...previous,[friend.id]:id}));
@@ -226,8 +228,10 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                 </div>
 
                 <div className="chat-header-info">
-                    <h2>{chat.displayName??chat.name} {favoriteMode && <i className="bi bi-star-fill favorite-gold"/>}</h2>
+                    <h2>{chat.name} {favoriteMode && <i className="bi bi-star-fill favorite-gold"/>}</h2>
                     <span className={chat.kind!=='group' && chat.online===true ? "lyra-presence-online" : undefined}>{chat.kind === 'group' ? rosterLabel : chat.online === true ? 'Đang hoạt động' : chat.online === false ? 'Máy chủ báo ngoại tuyến' : 'Chưa rõ trạng thái'}</span>
+                    {chat.localAlias&&chat.localAlias!==chat.name&&<small>Biệt danh trên thiết bị: {chat.localAlias}</small>}
+                    {chat.kind==='group'&&!selfVerified&&<small role="status">Chưa đủ dữ liệu để xác minh thành viên</small>}
                     {chat.kind === 'people' && chat.recentIncomingAt !== undefined && chat.online !== true && <small title="Đã nhận tin realtime gần đây; không thay thế kết quả API online">Vừa nhận tin · trạng thái có thể khác thực tế</small>}
                     {chat.kind === 'people' && presenceError && <small role="status" title={presenceError} style={{color:'#b45309',fontSize:'11px'}}>Không kiểm tra được: {presenceError}</small>}
                 </div>
@@ -286,7 +290,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                         {membersLoading && <p className="lyra-small-note" role="status">Đang tải thành viên từ máy chủ...</p>}
                         {!membersLoading && membersError && <p className="lyra-small-note" role="status">{membersKnown ? 'Danh sách đã tải trước đó; chưa cập nhật được.' : 'Chưa xác định số thành viên: máy chủ chưa cung cấp danh sách.'}</p>}
                         {!membersLoading && !membersError && !membersKnown && <p className="lyra-small-note">Chưa có dữ liệu thành viên.</p>}
-                        {displayMembers.some(m=>m.source!=='roster')&&<p className="lyra-small-note">Danh sách API thiếu thông tin; bổ sung tài khoản đã xác nhận tham gia và trưởng nhóm do máy chủ báo. Số lượng có thể chưa đầy đủ.</p>}
+                        {displayMembers.some(m=>m.source!=='roster')&&<p className="lyra-small-note">API trả trưởng nhóm riêng trong trường own. Danh sách gồm các thành viên máy chủ cung cấp và trưởng nhóm; số lượng có thể chưa đầy đủ.</p>}
                         {(membersKnown||displayMembers.length>0) && <><label className="lyra-group-member-search"><i className="bi bi-search" aria-hidden="true" />
                             <input type="search" value={memberQuery} onChange={event => setMemberQuery(event.target.value)} placeholder="Tìm thành viên..." aria-label="Tìm thành viên nhóm" />
                         </label>
@@ -327,8 +331,8 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                         <h3>Quản lý nhóm</h3><p className="lyra-small-note">Tên phòng trên máy chủ: {chat.name}</p>
                         <div className="lyra-group-rename">
                             <strong>Tên hiển thị nhóm</strong>
-                            <p>{chat.displayName??chat.name}</p>
-                            {renameDraft===null?<button type="button" disabled={!onRenameGroup||!knownGroup} onClick={()=>{setRenameDraft(chat.displayName??chat.name);setRenameFeedback('');}}><i className="bi bi-pencil-square"/> Đổi tên hiển thị</button>:<>
+                            <p>{chat.localAlias??chat.name}</p>
+                            {renameDraft===null?<button type="button" disabled={!onRenameGroup||!knownGroup} onClick={()=>{setRenameDraft(chat.localAlias??chat.name);setRenameFeedback('');}}><i className="bi bi-pencil-square"/> Đổi tên hiển thị</button>:<>
                                 <input aria-label="Tên hiển thị mới" value={renameDraft} maxLength={80} onChange={e=>setRenameDraft(e.target.value)}/>
                                 <div className="lyra-group-rename-actions"><button type="button" onClick={()=>{setRenameDraft(null);setRenameFeedback('');}}>Hủy</button><button type="button" onClick={()=>setRenameDraft(chat.name)}>Tên gốc</button><button type="button" disabled={!renameDraft.trim()} onClick={()=>{try{onRenameGroup?.(chat.name,renameDraft);setRenameDraft(null);setRenameFeedback('Đã lưu tên hiển thị trên thiết bị này.');}catch(error){setRenameFeedback(readableGroupError(error));}}}>Lưu</button></div>
                             </>}

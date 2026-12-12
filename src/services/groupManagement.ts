@@ -60,7 +60,7 @@ export function readableGroupError(error: unknown): string {
   if (/room owner|owner cannot leave|you are owner/i.test(message)) {
     return 'Máy chủ không cho phép chủ phòng rời nhóm này.';
   }
-  if (/not in (this |the )?room|you not in room/i.test(message)) {
+  if (/not in (this |the )?room|you not in room|not a member|not member|chưa là thành viên/i.test(message)) {
     return 'Tài khoản hiện tại chưa là thành viên của nhóm.';
   }
   return message || 'Thao tác nhóm chưa thực hiện được. Vui lòng thử lại.';
@@ -77,4 +77,22 @@ export function assertGroupCanLeave(currentUser:string, owner?:string):void {
   const role=groupOwnership(currentUser,{roomReportedOwner:owner,loading:false,error:null});
   if(role==='owner') throw new Error('Bạn là trưởng nhóm. Hãy chuyển quyền trưởng nhóm trước khi rời.');
   if(role==='unknown') throw new Error('Chưa xác minh được trưởng nhóm từ máy chủ. Không thể rời nhóm lúc này.');
+}
+
+/** A recently acknowledged membership may not yet be visible in GET_USER_LIST.
+ * Keep only explicit mutations for a bounded grace period, not arbitrary local rooms. */
+export type RecentMembership = {contact:ContactEntry;joined:boolean;until:number};
+export function mergeRecentMembership(server:ContactEntry[], recent:Map<string,RecentMembership>, now=Date.now()):ContactEntry[] {
+  const groups=[...server];
+  for(const [key,change] of recent){
+    const index=groups.findIndex(g=>sameGroupName(g.id,change.contact.id));
+    if((index>=0)===change.joined || now>=change.until){recent.delete(key);continue;}
+    if(change.joined)groups.push(change.contact);
+    else if(index>=0)groups.splice(index,1);
+  }
+  return groups;
+}
+
+export function rememberMembership(recent:Map<string,RecentMembership>,contact:ContactEntry,joined:boolean,now=Date.now()):void {
+  recent.set(contact.id.trim().toLowerCase(),{contact,joined,until:now+60_000});
 }

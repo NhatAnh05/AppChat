@@ -50,3 +50,12 @@ test('20 media items round-trip in order, 21 rejected; all album cells rendered'
  const input=readFileSync(new URL('../src/components/MessageInput.tsx',import.meta.url),'utf8');
  assert.match(input,/files.length > MAX_MEDIA_ATTACHMENTS/);
 });
+
+test('Common membership proof includes own, preserves names and rejects unconfirmed responses',async()=>{
+ const {confirmedRoomMemberNames}=await import('../src/services/roomRoster.ts');
+ const roster=[{id:2,name:'TuyetMinh'}];
+ assert.deepEqual(confirmedRoomMemberNames(roster,'TuanAnh',true),['TuyetMinh','TuanAnh']);
+ assert.deepEqual(confirmedRoomMemberNames(roster,'tuyetminh',true),['TuyetMinh']);
+ assert.deepEqual(confirmedRoomMemberNames(roster,'TuanAnh',false),[]);
+ assert.deepEqual(roster,[{id:2,name:'TuyetMinh'}]);
+});

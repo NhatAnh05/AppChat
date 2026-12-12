@@ -35,7 +35,7 @@ test('Invite navigation uses local React Router path and opens confirmation on s
  assert.match(item,/<Link to=\{makeRoomInvitePath\(invite.name\)\}>/);assert.doesNotMatch(item,/href=\{makeRoomInviteLink/);
  assert.match(app,/setComposeMode\("join"\);\s*setComposeValue\(initialInvite\.slice\(0,450\)\);\s*setComposeError\(""\);\s*setComposeOpen\(true\)/);
  assert.match(app,/\[initialInvite,composeBusy,navigate\]/);
- assert.match(app,/if \(existing\) \{\s*openGroup\(existing\);[\s\S]*?return;\s*\}\s*const created/);
+ assert.match(app,/await performVerifiedRoomMembership\(composeMode,roomName,session,existing\?\.name\)/);
 });
 test('Redux history read with missing chatMess keeps the active socket, roster, existing messages and session',async()=>{
  const socket=await login();try{

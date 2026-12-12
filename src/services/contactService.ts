@@ -21,6 +21,25 @@ export function parseUserList(payload: unknown): UserListItem[] | null {
     return [...result.values()];
 }
 
+/** The live transport may wrap the list or encode numeric type as a string.
+ * Validate the entire snapshot before applying it: a malformed row must not
+ * silently remove a previously confirmed membership. */
+export function parseUserListResponse(payload: unknown): UserListItem[] | null {
+    let rows=payload;
+    if (rows && typeof rows==='object' && !Array.isArray(rows)) {
+        const obj=rows as Record<string,unknown>;
+        const candidates=['list','userList','data'].filter(key=>Array.isArray(obj[key]));
+        if(candidates.length!==1)return null;
+        rows=obj[candidates[0]];
+    }
+    if(!Array.isArray(rows))return null;
+    return parseUserList(rows.map(item=>{
+        if(!item||typeof item!=='object'||Array.isArray(item))return item;
+        const row=item as Record<string,unknown>;
+        return {...row,type:row.type==='0'?0:row.type==='1'?1:row.type};
+    }));
+}
+
 let pendingList: Promise<UserListItem[]> | null = null;
 let pendingSession: AbortSignal | undefined;
 async function requestList(): Promise<UserListItem[]> {
@@ -38,7 +57,10 @@ async function requestList(): Promise<UserListItem[]> {
         };
         const offMessage = websocketService.on('GET_USER_LIST', message => {
             if (message.status === 'error') { finish(new Error(message.mes || 'GET_USER_LIST bị từ chối.')); return; }
-            const list = parseUserList(message.data);
+            if(websocketService.getSocket()!==socket || !websocketService.isAuthenticated()) {
+                finish(new Error('Kết nối đã thay đổi khi đồng bộ danh sách.'));return;
+            }
+            const list = parseUserListResponse(message.data);
             if (!list) { finish(new Error('Dữ liệu GET_USER_LIST không hợp lệ.')); return; }
             finish(undefined, list);
         });
@@ -54,9 +76,9 @@ async function requestList(): Promise<UserListItem[]> {
 }
 
 export const contactService = {
-    getUserList(): Promise<UserListItem[]> {
+    getUserList(options: {fresh?:boolean} = {}): Promise<UserListItem[]> {
         const session=currentSessionSignal();
-        if (pendingList && pendingSession===session) return pendingList;
+        if (!options.fresh && pendingList && pendingSession===session) return pendingList;
         pendingSession=session;
         const task = enqueueAuthenticatedRequest(() => requestList());
         pendingList = task;

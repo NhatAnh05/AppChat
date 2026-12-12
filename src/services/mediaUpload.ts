@@ -1,3 +1,4 @@
+import { canonicalRoomName, roomAccessDenied } from './roomAccessState.ts';
 import { assertCurrentSession, currentSessionSignal } from './sessionScope.ts';
 import type { LyraMedia, LyraMediaKind } from './mediaMessage.ts';
 import {INLINE_BYTES, inlineUrl, peerUrl, sha256, type PeerMediaRef} from './hybridMediaProtocol.ts';
@@ -32,6 +33,7 @@ export function validateMediaFile(file: Pick<File,'name'|'type'|'size'>, kind: L
 /** Prepare an attachment, never POST to a local media server. */
 export async function uploadMedia(file:File,kind:LyraMediaKind,user:string,target:string,isGroup:boolean,session=currentSessionSignal(),options?:{signal:AbortSignal;onProgress:(percent:number)=>void;inlineLimit?:number;roomMembers?:()=>Promise<readonly string[]>}):Promise<LyraMedia>{
  assertCurrentSession(session);validateMediaFile(file,kind);const mime=mediaMime(file);
+ if(isGroup&&roomAccessDenied(target))throw new Error('Máy chủ đã từ chối quyền thành viên. Hãy tham gia nhóm lại.');
  const signal=options?AbortSignal.any([session,options.signal]):session;signal.throwIfAborted();
  const displayKind:LyraMediaKind=mime==='image/gif'?'gif':kind==='file'&&mime.startsWith('image/')?'image':kind==='file'&&mime.startsWith('video/')?'video':kind==='file'&&mime.startsWith('audio/')?'audio':kind;
  const bytes=await file.arrayBuffer();assertCurrentSession(session);signal.throwIfAborted();
@@ -41,8 +43,8 @@ export async function uploadMedia(file:File,kind:LyraMediaKind,user:string,targe
   if(!crypto.subtle||typeof RTCPeerConnection==='undefined')throw new Error('Cần HTTPS hoặc localhost và trình duyệt hỗ trợ WebRTC.');
   const members=isGroup?await (options?.roomMembers?.()??import('./groupMediaRoster.ts').then(m=>m.verifiedMediaRoomMembers(target,user,session))):undefined;
   signal.throwIfAborted();assertCurrentSession(session);
-  const ref:PeerMediaRef={...(isGroup?{scope:'room' as const}:{}),id:crypto.randomUUID(),owner:user,peer:target,mime,size:bytes.byteLength,sha256:await sha256(bytes)};
-  signal.throwIfAborted();await storePeerMedia(user,ref,new Blob([bytes],{type:mime}),session,members);url=peerUrl(ref);
+  const ref:PeerMediaRef={...(isGroup?{scope:'room' as const}:{}),id:crypto.randomUUID(),owner:user,peer:isGroup?canonicalRoomName(target):target,mime,size:bytes.byteLength,sha256:await sha256(bytes)};
+  signal.throwIfAborted();if(isGroup&&roomAccessDenied(target))throw new Error('Máy chủ đã từ chối quyền thành viên. Hãy tham gia nhóm lại.');await storePeerMedia(user,ref,new Blob([bytes],{type:mime}),session,members);url=peerUrl(ref);
  }
  assertCurrentSession(session);signal.throwIfAborted();options?.onProgress(100);return {kind:displayKind,url,name:file.name,size:file.size};
 }

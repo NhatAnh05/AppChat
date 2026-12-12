@@ -1,3 +1,4 @@
+import { clientId } from "../utils/clientId.ts";
 import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 import type { ChatMessage } from "../types/chat.ts";
 import { websocketService, type WebSocketMessage } from "./websocket.ts";
@@ -258,7 +259,7 @@ export const peopleChatService = {
     const recipientName = responseData.to ?? recipient;
 
     return {
-      id: String(responseData.id ?? `ack:${crypto.randomUUID()}`),
+      id: String(responseData.id ?? `ack:${clientId()}`),
       chatId: recipient,
       senderId: senderName,
       senderName,

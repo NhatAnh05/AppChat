@@ -86,7 +86,7 @@ export function GroupDashboard({
         <div className="lyra-section-actions"><button className="directory-primary" onClick={onCreate}><i className="bi bi-plus-lg"/> Tạo nhóm</button><button className="directory-filter" onClick={onJoin}>Tham gia</button></div>
       </header>
 
-      <div className="lyra-groups-list-header" hidden={!groups.length}>
+      <div className="lyra-groups-list-header">
         <div>
           <h2>Nhóm của tôi</h2>
           <p>Chỉ hiển thị nhóm đã xác nhận qua máy chủ.</p>
@@ -119,8 +119,8 @@ export function GroupDashboard({
       {visibleGroups.length === 0 ? (
         <div className="lyra-groups-empty">
           <span className="lyra-section-art"><i className="bi bi-people-fill"/></span>
-          <strong>{keyword ? 'Không tìm thấy nhóm phù hợp' : 'Bạn chưa có nhóm nào'}</strong>
-          <p>{keyword ? 'Hãy thử từ khóa khác.' : 'Tạo nhóm để trò chuyện, chia sẻ và làm việc cùng nhau.'}</p>
+          <strong>{loading ? 'Đang đồng bộ danh sách nhóm…' : error ? 'Chưa tải được danh sách nhóm' : keyword ? 'Không tìm thấy nhóm phù hợp' : 'Bạn chưa có nhóm nào'}</strong>
+          <p>{loading ? 'Đang lấy dữ liệu từ máy chủ.' : error ? 'Hãy nhấn Làm mới để thử lại.' : keyword ? 'Hãy thử từ khóa khác.' : 'Tạo nhóm để trò chuyện, chia sẻ và làm việc cùng nhau.'}</p>
           {!keyword && <button type="button" onClick={onCreate}>+ Tạo nhóm ngay</button>}
         </div>
       ) : (
@@ -133,7 +133,7 @@ export function GroupDashboard({
               <div className="lyra-group-card-main">
                 <span className="lyra-group-avatar" aria-hidden="true">{group.initials}</span>
                 <div>
-                  <h3 title={group.name}>{groupDisplayName(groupAliases,group.id)}</h3>
+                  <h3 title={group.name}>{group.name}</h3>{groupDisplayName(groupAliases,group.id)!==group.name&&<small>Biệt danh trên thiết bị: {groupDisplayName(groupAliases,group.id)}</small>}
                   <p><i className={`bi bi-${ownership==='owner'?'crown':'people'}`} /> {ownership==='owner'?'Trưởng nhóm':ownership==='non_owner'?'Nhóm đang tham gia':'Chưa xác minh quyền'}</p>
                 </div>
               </div>

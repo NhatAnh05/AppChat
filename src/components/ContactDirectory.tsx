@@ -49,8 +49,9 @@ function DirectoryRows({ entries, isGroup, onOpenGroup, onOpenFriend, onCreateRo
   </div>;
 }
 
-export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGroup, onOpenFriend, onAddFriend, currentUserId}: {
+export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGroup, onOpenFriend, onAddFriend, currentUserId, savedContactNames}: {
   currentUserId: string;
+  savedContactNames?: readonly string[];
   onOpenFriend?: (entry: ContactEntry) => void;
   onAddFriend?: () => void;
   onRefresh?: () => void;
@@ -58,7 +59,8 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
   onJoinRoom?: () => void;
   onOpenGroup?: (entry: ContactEntry) => void;
 }) {
-  const friends = useSelector((state: RootState) => state.contacts.friends);
+  const contactRows = useSelector((state: RootState) => state.contacts.friends);
+  const friends = useMemo(()=>savedContactNames ? contactRows.filter(row=>savedContactNames.some(name=>name.trim().toLowerCase()===row.id.trim().toLowerCase())) : contactRows,[contactRows,savedContactNames]);
   const groups = useSelector((state: RootState) => state.contacts.groups);
   const loading = useSelector((state: RootState) => state.contacts.loading);
   const error = useSelector((state: RootState) => state.contacts.error);
@@ -78,7 +80,7 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
   }, [ascending, query, entries, filter, history, currentUserId]);
 
   const isFriends = activeTab === "friends";
-  const title = isFriends ? "Danh sách bạn bè" : "Danh sách nhóm";
+  const title = isFriends ? "Danh bạ đã lưu" : "Danh sách nhóm";
 
   return <>
     <section className="contact-nav-panel" aria-label="Chọn loại danh bạ">
@@ -88,7 +90,7 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
       <div className="contact-nav-options">
         <button className={`contact-nav-option ${isFriends ? "is-active" : ""}`} aria-pressed={isFriends} onClick={() => {setActiveTab("friends");setFilter("all");setQuery("");}}>
           <span className="contact-option-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.5a6.5 6.5 0 0 1 13 0V20M16 5a3.5 3.5 0 0 1 0 6.8M18 14a5 5 0 0 1 3.5 4.8V20"/></svg></span>
-          <span className="contact-option-copy"><strong>Bạn bè</strong><small>Danh sách bạn bè</small></span>
+          <span className="contact-option-copy"><strong>Bạn bè</strong><small>Danh bạ đã lưu</small></span>
           <span className="contact-option-count">{friends.length}</span>
         </button>
         <button className={`contact-nav-option ${!isFriends ? "is-active" : ""}`} aria-pressed={!isFriends} onClick={() => {setActiveTab("groups");setFilter("all");setQuery("");}}>
@@ -105,7 +107,7 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
           <div>
             <h2>{title}</h2>
           </div>
-          <button className="directory-primary" onClick={isFriends ? onAddFriend : onCreateRoom}><i className={`bi bi-${isFriends ? "person-plus" : "plus-lg"}`}/> {isFriends ? "Thêm bạn bè" : "Tạo nhóm"}</button>
+          <button className="directory-primary" onClick={isFriends ? onAddFriend : onCreateRoom}><i className={`bi bi-${isFriends ? "person-plus" : "plus-lg"}`}/> {isFriends ? "Lưu liên hệ" : "Tạo nhóm"}</button>
         </div>
         <label className="directory-search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>

@@ -1,3 +1,4 @@
+import { clientId } from "../utils/clientId.ts";
 import {useEffect,useRef,useState} from 'react';
 import {prepareImage} from '../services/mediaTransfer.ts';
 import type {LyraMedia,LyraMediaKind} from '../services/mediaMessage.ts';
@@ -14,7 +15,7 @@ function Preview({file}:{file:File}){
  return <i className="bi bi-file-earmark" aria-hidden="true"/>;
 }
 export default function MediaDraft({files,session,upload,onSend,onClose}:{files:DraftFile[];session:AbortSignal;upload:(file:File,kind:LyraMediaKind,signal:AbortSignal,progress:(n:number)=>void)=>Promise<LyraMedia>;onSend:(value:string)=>Promise<void>;onClose:()=>void}){
- const [rows,setRows]=useState<Row[]>(()=>files.map(f=>({...f,id:crypto.randomUUID(),percent:0})));
+ const [rows,setRows]=useState<Row[]>(()=>files.map(f=>({...f,id:clientId(),percent:0})));
  const [quality,setQuality]=useState<'standard'|'hd'>('hd');const [caption,setCaption]=useState('');const [phase,setPhase]=useState<'idle'|'upload'|'send'>('idle');const [error,setError]=useState('');
  const active=useRef<AbortController|null>(null);
  useEffect(()=>()=>active.current?.abort(),[]);

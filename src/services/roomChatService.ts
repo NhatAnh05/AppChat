@@ -1,3 +1,6 @@
+import { confirmedRoomMemberNames } from './roomRoster.ts';
+import { canonicalRoomName, confirmRoomAccess, rejectRoomAccess, roomAccessDenied } from './roomAccessState.ts';
+import { IncompleteRoomSuccess, isSparseRoomSuccess, verifyRoomMembership } from './roomMembershipRecovery.ts';
 import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 /** Group-related authenticated WebSocket operations. No success is invented on timeout. */
 import { getAuthenticatedUsername } from './loginService.ts';
@@ -59,11 +62,22 @@ async function request<T>(event:string,payload:object,interpret:(frame:WebSocket
 }
 export async function joinRoom(rawName:string,options:Options={}):Promise<RoomDetails>{
   const name=normalizeRoomName(rawName);
+  const session=currentSessionSignal();
   return enqueueAuthenticatedRequest(()=>request('JOIN_ROOM',{name},frame=>{
     const result=parseJoinRoomResponse(frame);if(!result)return null;
-    if(result.status==='error')throw new Error(result.message);
+    if(result.status==='error'){
+      if(frame.status==='success'&&isSparseRoomSuccess(frame.data,name)){
+        quarantineResponse(websocketService.getSocket(),'room-membership');
+        throw new IncompleteRoomSuccess(result.message);
+      }
+      if(frame.status==='error'&&/already (?:in|joined|a member)|already.*member|đã (?:tham gia|là thành viên)/i.test(result.message))throw new IncompleteRoomSuccess(result.message);
+      throw new Error(result.message);
+    }
     return sameRoomName(result.room.name,name)?result.room:null;
-  },options));
+  },options)).catch(error=>{
+    if(error instanceof IncompleteRoomSuccess)return verifyRoomMembership(name,session,options.signal);
+    throw error;
+  });
 }
 export async function leaveRoom(rawName:string,options:Options={}):Promise<void>{
   const name=normalizeRoomName(rawName);
@@ -82,7 +96,7 @@ export async function leaveRoom(rawName:string,options:Options={}):Promise<void>
   },options).then(()=>{cancelRoomHistory(name);}));
 }
 /** Lịch sử cá nhân và nhóm chia sẻ đúng một hàng đợi vì server dùng cùng event. */
-export async function getRoomHistory(rawName:string,page=1,options:Options={}):Promise<{room:RoomHistoryDetails;messages:ChatMessage[];membersError?:string}>{
+export async function getRoomHistory(rawName:string,page=1,options:Options={}):Promise<{room:RoomHistoryDetails;messages:ChatMessage[];membersError?:string;serverConfirmed:boolean}>{
   const name=normalizeRoomName(rawName);
   makeRoomHistoryRequest(name,page); // Kiểm tra số trang trước khi gửi.
   const session=currentSessionSignal();
@@ -100,29 +114,31 @@ export async function getRoomHistory(rawName:string,page=1,options:Options={}):P
     if(controller.signal.aborted)throw new Error('Đã hủy tải lịch sử nhóm.');
     const result=parseRoomHistoryResponse(frame,name);
     if(!result) {websocketService.diagnostic('GET_ROOM_CHAT_MES','room-history-data');throw new Error('Máy chủ trả dữ liệu lịch sử nhóm không đúng định dạng.');}
-    if(result.status==='error') {websocketService.diagnostic('GET_ROOM_CHAT_MES',result.diagnostic);
+    if(result.status==='error') {if(frame.status==='error')rejectRoomAccess(name,result.message,session);websocketService.diagnostic('GET_ROOM_CHAT_MES',result.diagnostic);
       if(result.rowsShape) websocketService.diagnostic('GET_ROOM_CHAT_MES',result.rowsShape);
       throw new RoomHistoryReadError(result);}
+    const user=getAuthenticatedUsername();
+    if(frame.status==='success' && user && !roomAccessDenied(name) && confirmedRoomMemberNames(result.room.user,result.room.reportedOwner,true).some(member=>member.toLowerCase()===user.trim().toLowerCase()))confirmRoomAccess(result.room.name,session);
     websocketService.diagnostic('GET_ROOM_CHAT_MES',result.membersError?'room-history-members':'room-history-ok');
-    return {room:result.room,messages:result.messages,membersError:result.membersError};
+    return {room:result.room,messages:result.messages,membersError:result.membersError,serverConfirmed:frame.status==='success'};
   } finally {
     requests.delete(controller);if(!requests.size && roomHistoryRequests.get(key)===requests)roomHistoryRequests.delete(key);
     options.signal?.removeEventListener('abort',abort);session.removeEventListener('abort',abort);
   }
 }
 export async function sendRoomMessage(rawName:string,content:string,options:Options={}):Promise<ChatMessage>{
-  const name=normalizeRoomName(rawName);
+  const name=canonicalRoomName(normalizeRoomName(rawName));
   const payload=makeRoomMessageRequest(name,content).data.data;
   const session=currentSessionSignal();
-  return enqueueChatSend(()=>{assertCurrentSession(session);return request('SEND_CHAT',payload,frame=>{
+  return enqueueChatSend(()=>{assertCurrentSession(session);if(roomAccessDenied(name))throw new Error('Máy chủ xác nhận bạn chưa là thành viên. Hãy tham gia nhóm lại.');return request('SEND_CHAT',payload,frame=>{
     if(frame.status==='error') {
       const outer=frame.data as {type?:unknown;to?:unknown;name?:unknown;data?:{type?:unknown;to?:unknown;name?:unknown}}|null;
       const row=outer?.data??outer;
-      if(row?.type===0||row?.type==='0'||row?.type==='people'||typeof row?.to==='string'&&row.to.trim().toLowerCase()!==name.toLowerCase()||typeof row?.name==='string'&&row.name.trim().toLowerCase()!==getAuthenticatedUsername()?.trim().toLowerCase())return null;
+      if(row?.type===0||row?.type==='0'||row?.type==='people'||typeof row?.to==='string'&&row.to.trim().toLowerCase()!==name.toLowerCase()||typeof row?.name==='string'&&typeof row?.to!=='string'&&row.name.trim().toLowerCase()!==getAuthenticatedUsername()?.trim().toLowerCase()&&row.name.trim().toLowerCase()!==name.toLowerCase())return null;
     }
     const result=parseRoomSendResponse(frame,name,content);
     if(!result){if(frame.status==='success')websocketService.diagnostic('SEND_CHAT','ack-incomplete');return null;}
-    if(result.status==='error')throw new Error(result.message);
+    if(result.status==='error'){rejectRoomAccess(name,result.message,session);throw new Error(result.message);}
     const user=getAuthenticatedUsername();
     if(!user || result.message.senderId.toLowerCase()!==user.toLowerCase())return null;
     const socket=websocketService.getSocket();

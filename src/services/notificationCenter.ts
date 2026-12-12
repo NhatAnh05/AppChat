@@ -1,3 +1,4 @@
+import { clientId } from '../utils/clientId.ts';
 import {parseInteraction,visibleMessageContent} from './messageInteractions.ts';
 import {parseRoomInviteMessage} from './groupInvitation.ts';
 import type {ChatMessage} from '../types/chat.ts';
@@ -21,3 +22,8 @@ if(p.desktop&&document.hidden&&typeof Notification!=='undefined'&&Notification.p
 export function messageNotice(user:string,m:ChatMessage,all:ChatMessage[],group:boolean){const norm=(s:string)=>s.trim().toLowerCase();if(norm(m.senderId)===norm(user))return null;const i=parseInteraction(m.content);let kind=group?'group':'message',title=group?`${m.senderId} gửi tin nhắn nhóm`:`Tin nhắn mới từ ${m.senderId}`;
 if(i?.kind==='control')return null;if(i?.kind==='reaction'){if(i.operation==='remove'||!all.some(x=>x.chatId===m.chatId&&x.id===i.targetId&&norm(x.senderId)===norm(user)))return null;kind='reaction';title=`${m.senderId} bày tỏ cảm xúc ${i.emoji}`;}else if(parseRoomInviteMessage(m.content)){kind='group-invite';title=`${m.senderId} mời bạn tham gia nhóm`;}else if(group&&[...visibleMessageContent(m.content).matchAll(/@([\p{L}\p{N}_-]+)/gu)].some(x=>[norm(user),'all'].includes(norm(x[1])))){kind='mention';title=`${m.senderId} nhắc tên bạn trong nhóm`;}
 if(!m.content.trim())return null;return {id:`${m.chatId}:${m.id}`,kind,title,chatId:m.chatId};}
+
+/** Membership events remain unread until explicitly opened in notifications. */
+export function addMembershipNotice(user:string,title:string,chatId?:string){
+  addNotice(user,{id:`membership:${clientId()}`,kind:'group-membership',title,...(chatId?{chatId}:{})},true);
+}

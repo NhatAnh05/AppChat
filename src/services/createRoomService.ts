@@ -1,3 +1,4 @@
+import { IncompleteRoomSuccess, isSparseRoomSuccess, verifyRoomMembership } from './roomMembershipRecovery.ts';
 import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 import { ensureCorrelatedConnection, enqueueAuthenticatedRequest, quarantineResponse } from './requestCorrelation.ts';
 import { normalizeRoomName, parseCreateRoomResponse, type CreatedRoom } from './createRoomProtocol.ts';
@@ -58,6 +59,9 @@ async function sendCreateRoom(name: string, options: CreateRoomOptions): Promise
         // An explicit Backend error is a completed response. A success/malformed
         // frame is ambiguous (the room may already exist), so do not reuse this
         // socket for another room-membership mutation.
+        if(frame.status==='success' && isSparseRoomSuccess(frame.data,name)){
+          quarantineIfSent();finish(new IncompleteRoomSuccess(result.message));return;
+        }
         if (frame.status !== 'error') quarantineIfSent();
         finish(new Error(result.message));
         return;
@@ -99,7 +103,10 @@ export function createRoom(rawName: string, options: CreateRoomOptions = {}): Pr
       ? pending.promise
       : Promise.reject(new Error('Đang tạo một nhóm khác, vui lòng hoàn tất yêu cầu hiện tại.'));
   }
-  const task = enqueueAuthenticatedRequest(() => sendCreateRoom(name, options));
+  const task = enqueueAuthenticatedRequest(() => sendCreateRoom(name, options)).catch(error=>{
+    if(error instanceof IncompleteRoomSuccess)return verifyRoomMembership(name,session,options.signal);
+    throw error;
+  });
   pending = {name, promise:task,session};
   void task.then(() => { if (pending?.promise === task) pending = null; },
     () => { if (pending?.promise === task) pending = null; });

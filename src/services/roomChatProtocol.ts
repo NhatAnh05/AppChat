@@ -1,3 +1,4 @@
+import { clientId } from "../utils/clientId.ts";
 /** Group chat protocol. Request/response shapes from chat_API.xlsx (JOIN/OUT/HISTORY/SEND_CHAT room). */
 import { decodeChatContent, encodeChatContent } from './chatContentCodec.ts';
 import type { ChatMessage } from '../types/chat.ts';
@@ -53,18 +54,12 @@ function parseMembers(value:unknown):CreatedRoomMember[]|null {
     members.push({id,name});}
   return members;
 }
-function parseRoom(value:unknown):RoomDetails|null {
-  const outer=record(value);
-  const data=outer && !('name' in outer) ? record(outer.data) : outer;
-  if(!data || typeof data.name!=='string'||!data.name.trim()||!Array.isArray(data.chatMess))return null;
-  const user=parseMembers(data.user);if(!user)return null;
-  return {name:data.name.trim(),user,chatMess:data.chatMess};
-}
 export function parseJoinRoomResponse(input:unknown):RoomResult|null {
   const frame=parseFrame(input,'JOIN_ROOM');if(!frame)return null;
   if(frame.status==='error')return {status:'error',message:typeof frame.mes==='string'?frame.mes:'Không thể tham gia nhóm.'};
   if(frame.status!=='success')return {status:'error',message:'Máy chủ chưa xác nhận tham gia nhóm.'};
-  const room=parseRoom(frame.data);return room?{status:'success',room}:{status:'error',message:'Dữ liệu nhóm không hợp lệ.'};
+  const result=parseCreateRoomResponse({...frame,event:'CREATE_ROOM'});
+  return result?.status==='success'?result:{status:'error',message:'Dữ liệu nhóm không hợp lệ.'};
 }
 export function parseLeaveRoomResponse(input:unknown):LeaveResult|null {
   const frame=parseFrame(input,'OUT_ROOM');if(!frame)return null;
@@ -76,7 +71,7 @@ export function mapRoomMessage(value:unknown, roomName:string):ChatMessage|null 
   const parsed=parseServerChatMessage(value);
   if(!parsed||parsed.type!==1||parsed.to.trim().toLowerCase()!==roomName.trim().toLowerCase())return null;
   const timestamp=parsed.createAt??new Date().toISOString();
-  return {id:String(parsed.id??`live:${crypto.randomUUID()}`),chatId:roomChatId(roomName),senderId:parsed.name,senderName:parsed.name,
+  return {id:String(parsed.id??`live:${clientId()}`),chatId:roomChatId(roomName),senderId:parsed.name,senderName:parsed.name,
     recipientId:parsed.to,recipientName:parsed.to,content:decodeChatContent(parsed.mes),createdAt:timestamp,type:1};
 }
 // Compatibility for explicit JSON array encodings only; never infer empty history.
@@ -179,8 +174,10 @@ export function parseRoomSendResponse(input:unknown, name:string, content:string
   | {status:'success';message:ChatMessage} | {status:'error';message:string} | null {
   const frame=parseFrame(input,'SEND_CHAT');if(!frame)return null;
   if(frame.status==='error')return {status:'error',message:typeof frame.mes==='string'?frame.mes:'Máy chủ từ chối tin nhắn nhóm.'};
-  if(frame.status!=='success')return null;
+  if(frame.status!==undefined && frame.status!=='success')return null;
   const parsed = parseSendAcknowledgement(frame.data);
+  // A status-less realtime echo is evidence only with a persistent server ID.
+  if(frame.status===undefined && (parsed?.id===undefined || /^(local|live|ack|unverified):/.test(String(parsed.id))))return null;
   const msg=parsed ? mapRoomMessage(parsed,name) : null;
   if(!msg||msg.content!==content.trim())return null;
   return {status:'success',message:msg};

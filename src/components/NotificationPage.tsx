@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {markNotice, prefs, savePrefs, unlockNoticeSound, removeNotice, type Notice, type NoticePrefs} from '../services/notificationCenter';
 import './notificationPage.css';
 const categories=[['all','Tất cả'],['message','Tin nhắn'],['group','Nhóm'],['call','Cuộc gọi'],['other','Khác']] as const;
-const category=(kind:string)=>['group','group-invite','mention'].includes(kind)?'group':['call','missed'].includes(kind)?'call':['message','reaction'].includes(kind)?'message':'other';
+const category=(kind:string)=>['group','group-invite','mention','group-membership'].includes(kind)?'group':['call','missed'].includes(kind)?'call':['message','reaction'].includes(kind)?'message':'other';
 const normalize=(s:string)=>s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/đ/g,'d');
 const icon=(kind:string)=>kind==='missed'?'telephone-x':category(kind)==='call'?'telephone':category(kind)==='group'?'people':category(kind)==='message'?'chat-dots':'bell';
 export function NotificationPage({user,rows,onOpen}:{user:string;rows:Notice[];onOpen:(n:Notice)=>void}){

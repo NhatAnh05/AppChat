@@ -2349,3 +2349,14 @@ body { letter-spacing: 0; }
 .lyra-workspace .message-row.received .lyra-bubble-anchor .lyra-message-actions {left:100%;}
 .lyra-workspace .message-row .lyra-bubble-anchor:hover .lyra-message-actions,.lyra-workspace .message-row .lyra-bubble-anchor:focus-within .lyra-message-actions,.lyra-workspace .message-row .lyra-bubble-anchor .lyra-message-actions.is-open {opacity:1;pointer-events:auto;}
 @media (hover:none) and (pointer:coarse) { .lyra-workspace .message-row .lyra-bubble-anchor .lyra-message-actions {position:relative;inset:auto;opacity:1;pointer-events:auto;} .lyra-workspace .message-row.sent .lyra-bubble-anchor .lyra-message-actions,.lyra-workspace .message-row.received .lyra-bubble-anchor .lyra-message-actions {inset:auto;} }
+
+.lyra-group-toast { position: fixed; top: 20px; right: 20px; z-index: 1200; max-width: min(420px, calc(100vw - 40px)); padding: 14px 16px; border-radius: 12px; box-shadow: 0 6px 24px #0002; font-size: 14px; }
+.lyra-group-toast > i { font-size: 20px; flex-shrink: 0; }
+.lyra-group-toast > span { overflow-wrap: anywhere; }
+.theme-dark .lyra-group-toast { background: #173c30; color: #b8f0d2; border-color: #35634f; }
+
+.lyra-list-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}.lyra-list-sync-error{font-size:12px;line-height:1.4;color:inherit;margin:6px 0;overflow-wrap:anywhere}.lyra-list-sync-error button{font:inherit;color:inherit;text-decoration:underline;background:none;border:0;cursor:pointer}.lyra-list-actions button:disabled{opacity:.5;cursor:wait}
+
+/* Keep the unread count visible even when the row's context menu is hovered. */
+.lyra-workspace .p4-chat-row:has(.unread-badge) .chat-item .unread-badge {align-self:flex-end; margin-bottom:0; flex-shrink:0;}
+.lyra-workspace .p4-chat-row:has(.unread-badge) .chat-local-menu {top:5px;transform:none;}

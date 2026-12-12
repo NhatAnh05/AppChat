@@ -28,3 +28,14 @@ export function displayRoomRoster(members:readonly CreatedRoomMember[], currentU
   if(knownGroup)add(currentUser,'membership');
   return result.sort((a,b)=>Number(b.isOwner)-Number(a.isOwner)||Number(b.isSelf)-Number(a.isSelf)||a.name.localeCompare(b.name,'vi'));
 }
+
+/** The live API reports the room creator separately in `own`. A successful
+ * same-room response can confirm the creator even if userList omits them.
+ * This does not infer membership from historical senders or directory entries. */
+export function confirmedRoomMemberNames(members:readonly CreatedRoomMember[]|undefined, reportedOwner:string|undefined, serverConfirmed:boolean):string[] {
+  if(!serverConfirmed)return [];
+  const names=new Map<string,string>();
+  for(const member of members??[])if(member.name.trim())names.set(member.name.trim().toLowerCase(),member.name.trim());
+  if(reportedOwner?.trim()&&!names.has(reportedOwner.trim().toLowerCase()))names.set(reportedOwner.trim().toLowerCase(),reportedOwner.trim());
+  return [...names.values()];
+}

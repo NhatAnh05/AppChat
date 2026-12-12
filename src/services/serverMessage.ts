@@ -30,7 +30,8 @@ export function parseServerChatMessage(input: unknown): ServerChatMessage | null
   const mes = string(data.mes);
   // Một ACK chỉ có status/event không phải tin nhắn và không được đánh dấu đã lưu.
   if (!name || !to || !mes.trim()) return null;
-  const type = data.type === 'room' || Number(data.type) === 1 ? 1 : 0;
+  if (![0,'0','people',1,'1','room'].includes(data.type as string|number)) return null;
+  const type = data.type === 'room' || data.type === 1 || data.type === '1' ? 1 : 0;
   const id = typeof data.id === 'string' || typeof data.id === 'number' ? data.id : undefined;
   const createAt = typeof data.createAt === 'string' ? data.createAt : undefined;
   return { id, name, to, mes, type, ...(createAt ? {createAt} : {}) };

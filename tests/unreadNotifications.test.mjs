@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyUnreadLedger, getChatUnread, getTotalUnread, getTotalUnreadForChats, markChatRead,
-  readUnreadLedger, recordIncomingMessage, reconcileUnreadMessages, saveUnreadLedger,
+  readUnreadLedger, recordIncomingMessage, reconcileUnreadMessages, reconcileUnreadNotices, saveUnreadLedger,
 } from '../src/services/unreadNotifications.ts';
 
 const incoming = (id, chatId = 'Alice', content = 'Chào!', createdAt = '2026-11-16T09:00:00.000Z') => ({
@@ -109,4 +109,56 @@ test('Sidebar unread total covers group IDs with room: prefix and does not count
   assert.equal(getTotalUnreadForChats(ledger, ['Alice', 'room:Study']), 2);
   assert.equal(getTotalUnreadForChats(ledger, ['room:Study', 'ROOM:STUDY']), 1);
   assert.equal(getTotalUnreadForChats(markChatRead(ledger, 'room:Study'), ['room:Study']), 0);
+});
+
+const messageNotice=(m,read=false,kind='message')=>({id:`${m.chatId}:${m.id}`,chatId:m.chatId,kind,read});
+test('Recover missing unread for hihi even if directory history baselined its ID',()=>{
+  const m=incoming('123','TuanAnh','hihi');
+  let state=baseline([m],['TuanAnh']);
+  assert.equal(getChatUnread(state,'TuanAnh'),0);
+  state=recordIncomingMessage(state,m,'Me',null,true);
+  state=reconcileUnreadNotices(state,[messageNotice(m)],[m],null,true);
+  assert.equal(getChatUnread(state,'TuanAnh'),1);
+  assert.equal(getTotalUnreadForChats(state,['TuanAnh']),1);
+  assert.equal(reconcileUnreadNotices(state,[messageNotice(m)],[m],null,true),state);
+});
+test('Normal live receipt plus notification counts only once; read does not resurrect on refresh',()=>{
+  const m=incoming('123');const notice=messageNotice(m);
+  let state=recordIncomingMessage(emptyUnreadLedger(),m,'Me',null,true);
+  state=reconcileUnreadNotices(state,[notice],[m],null,true);
+  assert.equal(getChatUnread(state,'Alice'),1);
+  state=markChatRead(state,'Alice');
+  const data=new Map();const storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};
+  saveUnreadLedger('Me',state,storage);state=readUnreadLedger('Me',storage);
+  state=reconcileUnreadNotices(state,[notice],[m],null,true);
+  assert.equal(getChatUnread(state,'Alice'),0);
+  assert.equal(getTotalUnread(readUnreadLedger('Other',storage)),0);
+});
+test('Notification fallback does not double count a history ID replacing a realtime ID',()=>{
+  const live=incoming('live:temp');const stable={...live,id:'server:123',reconciledLiveId:live.id};
+  let state=recordIncomingMessage(emptyUnreadLedger(),live,'Me',null,true);
+  state=reconcileUnreadMessages(state,[stable],'Me',['Alice'],true,null,true);
+  state=reconcileUnreadNotices(state,[messageNotice(live)],[stable],null,true);
+  assert.equal(getChatUnread(state,'Alice'),1);
+});
+test('Notification recovery works before history is loaded; same server ID does not count again',()=>{
+  const m=incoming('123');
+  let state=reconcileUnreadNotices(emptyUnreadLedger(),[messageNotice(m)],[],null,false);
+  assert.equal(getChatUnread(state,'Alice'),1);
+  state=reconcileUnreadMessages(state,[m],'Me',['Alice'],true,null,false);
+  assert.equal(getChatUnread(state,'Alice'),1);
+});
+test('Do not recover already-read notices, reaction or membership notices, or focused chat',()=>{
+  const a=incoming('a'),b=incoming('b','Bob'),c=incoming('c','Charlie'),d=incoming('d','room:ABC');
+  const state=reconcileUnreadNotices(emptyUnreadLedger(),[messageNotice(a),messageNotice(b,true),messageNotice(c,false,'reaction'),messageNotice(d,false,'group-membership')],[a,b,c,d],'Alice',true);
+  assert.equal(getTotalUnread(state),0);
+  assert.equal(getTotalUnread(reconcileUnreadNotices(state,[messageNotice(a)],[a],null,true)),0);
+});
+test('Hidden tab counts group and direct notices, opening one leaves the other unread',()=>{
+  const a=incoming('a'),b={...incoming('b','room:ABC'),senderId:'Bob',type:1};
+  let state=reconcileUnreadNotices(emptyUnreadLedger(),[messageNotice(a),messageNotice(b,false,'group')],[a,b],'Alice',false);
+  assert.equal(getTotalUnread(state),2);
+  state=markChatRead(state,'Alice');
+  assert.equal(getChatUnread(state,'room:ABC'),1);
+  assert.equal(getChatUnread(state,'Alice'),0);
 });

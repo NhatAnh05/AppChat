@@ -1,3 +1,7 @@
+import { canonicalRoomName, confirmRoomAccess, onRoomAccessDenied, roomAccessDenied, roomAccessVersion } from './services/roomAccessState.ts';
+import { performVerifiedRoomMembership } from './services/roomMembershipRecovery.ts';
+import { clientId } from "./utils/clientId.ts";
+import { rememberMembership, type RecentMembership } from "./services/groupManagement.ts";
 import {startHybridMediaResponder} from './services/hybridMediaTransport.ts';
 import {ArchivePage} from "./components/ArchivePage";
 import {NotificationPage} from "./components/NotificationPage";
@@ -29,10 +33,11 @@ import ChatWindow from "./components/ChatWindow";
 import {clearCredentials, setCredentials,} from "./features/auth/authSlice";
 import { AuthInitializer } from "./features/auth/AuthInitializer";
 import { contactService } from "./services/contactService";
-import { createRoom } from "./services/createRoomService.ts";
+import { directoryCandidates, hasDirectConversation, isDirectConversationMessage, isVerifiedRoomMember, readSavedContacts, saveSavedContacts } from "./services/personalDirectory.ts";
+import { readStableContactList } from "./services/contactListSync";
 import { groupDisplayName, readGroupAliases, updateGroupAlias } from "./services/groupLocalPreferences.ts";
 import { resolveRoomJoinInput } from "./services/groupInvitation.ts";
-import { getRoomHistory, joinRoom, leaveRoom } from "./services/roomChatService.ts";
+import { getRoomHistory, leaveRoom } from "./services/roomChatService.ts";
 import { mapRoomMessage, roomChatId, parseRoomHistoryResponse } from "./services/roomChatProtocol.ts";
 import { assertGroupCanLeave, makeGroupContact, readableGroupError, sameGroupName } from "./services/groupManagement.ts";
 import type { UserListItem } from "./services/contactService";
@@ -55,13 +60,13 @@ import { parseChatBackup, MAX_CHAT_BACKUP_BYTES } from "./services/chatBackup.ts
 import { readPreferences, savePreferences, isHidden, type MessagePreferences } from "./services/p4MessageTools.ts";
 import { isUserMessage } from "./services/messageWorkspace.ts";
 import { visibleConversationId, conversationIsFocused } from './services/chatReadVisibility.ts';
-import { addNotice, messageNotice, notices, unlockNoticeSound, markConversationNoticesRead } from "./services/notificationCenter.ts";
-import { PRESENCE_REFRESH_MS } from "./services/chatRefreshPolicy.ts";
+import { addNotice, addMembershipNotice, messageNotice, notices, unlockNoticeSound, markConversationNoticesRead } from "./services/notificationCenter.ts";
+import { PRESENCE_REFRESH_MS, CONTACT_LIST_REFRESH_MS, CONTACT_LIST_EVENT_MIN_MS } from "./services/chatRefreshPolicy.ts";
 import { logoutCurrentSession } from "./services/logoutService.ts";
 import { setContactOnline, clearOnlineStatuses, expireOnlineStatuses, recordContactIncoming } from "./features/contacts/contactsSlice";
 import { getConnectionState, subscribeConnectionState } from "./services/connectionHealth.ts";
 import { getChatUnread, getTotalUnreadForChats, markChatRead, markChatUnread, isManuallyUnread, readUnreadLedger, recordIncomingMessage,
-    reconcileUnreadMessages, saveUnreadLedger } from "./services/unreadNotifications.ts";
+    reconcileUnreadMessages, reconcileUnreadNotices, saveUnreadLedger } from "./services/unreadNotifications.ts";
 
 function mapUserToContact(item: UserListItem, type: "friend" | "group"): ContactEntry {
     return {
@@ -109,6 +114,10 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const [composeOpen, setComposeOpen] = useState(Boolean(initialInvite));
     const [composeMode, setComposeMode] = useState<"people" | "group" | "join">(initialInvite ? "join" : "people");
     const [composeValue, setComposeValue] = useState(initialInvite?.slice(0,450) ?? "");
+    const saveContactOnCompose=useRef(false);
+    const [savedContacts,setSavedContacts]=useState(()=>readSavedContacts(currentUserId));
+    const savedContactsRef=useRef(savedContacts);
+    const candidateChecks=useRef(new Map<string,{activity:string;at:number;verified:boolean}>());
     const [composeBusy, setComposeBusy] = useState(false);
     const [composeError, setComposeError] = useState("");
     useEffect(() => {
@@ -149,11 +158,15 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const customRef=useRef(custom);
     const changeCustom=(id:string,patch:ChatCustomization)=>{const next=updateCustomization(customRef.current,id,patch);customRef.current=next;setCustom(next);saveCustomizations(currentUserId,next);};
     const markUnread=(id:string)=>{if(selectedChat?.id===id)setSelectedChat(null);setUnreadLedger(old=>markChatUnread(old,id));};
-    const deleteChat=(id:string)=>{if(!window.confirm('Xóa lịch sử hiển thị trên thiết bị này? Dữ liệu máy chủ không bị xóa.'))return;changeCustom(id,{clearedAt:Date.now(),pinned:false});setUnreadLedger(old=>markChatRead(old,id));if(selectedChat?.id===id)setSelectedChat(null);};
+    const deleteChat=(id:string)=>{if(!window.confirm('Xóa lịch sử hiển thị trên thiết bị này? Dữ liệu máy chủ không bị xóa.'))return;changeCustom(id,{clearedAt:Date.now(),pinned:false});setUnreadLedger(old=>markChatRead(old,id));markConversationNoticesRead(currentUserId,id);if(selectedChat?.id===id)setSelectedChat(null);};
     const [contactsInitialized, setContactsInitialized] = useState(false);
     const [roomBuffer] = useState(()=>new GroupRealtimeBuffer());
     const groupRevision = useRef(0);
+    const recentMembership=useRef(new Map<string,RecentMembership>());
+    const composeInFlight=useRef(false);
     const contactsRefresh = useRef<Promise<UserListItem[]|null>|null>(null);
+    const lastContactAttempt=useRef(0);
+    const requestContactRefresh=useRef<()=>void>(()=>{});
     const lastActivitySnapshot = useRef<Map<string,string>|null>(null);
     const selectedForSync = useRef<Chat|null>(null);
     const visibleForRead = useRef<string|null>(null);
@@ -215,9 +228,10 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         // The ledger is persistent event history, not derived display state. Reconcile
         // committed Redux snapshots and browser visibility after each relevant update.
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize the persistent unread ledger with external history.
-        setUnreadLedger(previous => reconcileUnreadMessages(previous, messages, currentUserId,
-            loadedChatIds, baselineReady, visibleChatId, visible));
-    }, [messages, currentUserId, loadedChatIds, baselineReady, visibleChatId]);
+        setUnreadLedger(previous => reconcileUnreadNotices(
+            reconcileUnreadMessages(previous, messages, currentUserId, loadedChatIds, baselineReady, visibleChatId, visible),
+            noticeRows, messages, visibleChatId, visible));
+    }, [messages, currentUserId, loadedChatIds, baselineReady, visibleChatId, noticeRows]);
     useEffect(() => {
         const markVisibleConversation = () => {
             if (conversationIsFocused(document.visibilityState, document.hasFocus()) && visibleChatId) {
@@ -237,7 +251,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     }, [visibleChatId,currentUserId]);
 
     const publishRoomMessage = useCallback((data: ReturnType<typeof parseServerChatMessage>, group:ContactEntry, receivedAt=Date.now()) => {
-        if (!data || !isCurrentSession(session)) return;
+        if (!data || !isCurrentSession(session) || roomAccessDenied(group.id)) return;
         const incoming = mapRoomMessage(data, group.id);
         if (!incoming) return;
         const message = {...incoming, createdAt:data.createAt??new Date(receivedAt).toISOString(), orderAt:new Date(receivedAt).toISOString()};
@@ -246,11 +260,13 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         dispatch(addMessage(message));
         if(store.getState().messages.messages.some(row=>row.chatId===message.chatId&&row.reconciledLiveId===message.id&&before.some(old=>old.chatId===row.chatId&&old.id===row.id)))return;
         const notice=messageNotice(currentUserId,message,before,true);
-        const visible=visibleForRead.current?.toLowerCase()===message.chatId.toLowerCase()&&conversationIsFocused(document.visibilityState,document.hasFocus());
+        const activeId=visibleForRead.current;
+        const focused=conversationIsFocused(document.visibilityState,document.hasFocus());
+        const visible=activeId?.trim().toLowerCase()===message.chatId.trim().toLowerCase()&&focused;
         if(notice&&(!visible||notice.kind==='reaction'))addNotice(currentUserId,notice,!!customRef.current[message.chatId]?.muted);
         if(!isUserMessage(message))return;
         setUnreadLedger(previous => recordIncomingMessage(previous, message, currentUserId,
-            visibleForRead.current, conversationIsFocused(document.visibilityState, document.hasFocus())));
+            activeId, focused));
 
     },[currentUserId,dispatch,session,store]);
 
@@ -261,34 +277,40 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if(!data||isCallPacket(data.mes))return;
         if(data.name.trim().toLowerCase()===currentUserId.trim().toLowerCase())return;
         if(data.type===1) {
+            if(roomAccessDenied(data.to))return;
             const group=store.getState().contacts.groups.find(entry=>sameGroupName(entry.id,data.to));
             if(group)publishRoomMessage(data,group);
-            else roomBuffer.push(data); // bounded until the next authoritative membership snapshot
+            else {
+                roomBuffer.push(data); // bounded until the next authoritative membership snapshot
+                requestContactRefresh.current();
+            }
             return;
         }
         if(data.to.trim().toLowerCase()!==currentUserId.trim().toLowerCase())return;
         const currentFriends=store.getState().contacts.friends;
         const chatId=currentFriends.find(friend=>sameGroupName(friend.id,data.name))?.id??data.name;
-        if(!currentFriends.some(friend=>sameGroupName(friend.id,chatId))) {
-            dispatch(setFriends([...currentFriends,mapUserToContact({name:data.name,type:0,actionTime:''},'friend')]));
-        }
         const incomingMessage={
-            id:String(data.id??`live:${crypto.randomUUID()}`),chatId,senderId:data.name,senderName:data.name,
+            id:String(data.id??`live:${clientId()}`),chatId,senderId:data.name,senderName:data.name,
             recipientId:data.to,recipientName:data.to,content:decodeChatContent(data.mes),
             createdAt:data.createAt??new Date().toISOString(),orderAt:new Date().toISOString(),type:0,
         };
+        if(isDirectConversationMessage(incomingMessage,currentUserId,chatId)&&!currentFriends.some(friend=>sameGroupName(friend.id,chatId))) {
+            dispatch(setFriends([...currentFriends,mapUserToContact({name:data.name,type:0,actionTime:''},'friend')]));
+        }
         if(store.getState().messages.messages.some(m=>m.chatId===chatId&&m.id===incomingMessage.id))return;
         const before=store.getState().messages.messages;
         dispatch(addMessage(incomingMessage));
         dispatch(recordContactIncoming({id:chatId,at:Date.now()}));
         if(store.getState().messages.messages.some(row=>row.chatId===chatId&&row.reconciledLiveId===incomingMessage.id))return;
         const notice=messageNotice(currentUserId,incomingMessage,before,false);
-        const visible=visibleForRead.current?.toLowerCase()===chatId.toLowerCase()&&conversationIsFocused(document.visibilityState,document.hasFocus());
+        const activeId=visibleForRead.current;
+        const focused=conversationIsFocused(document.visibilityState,document.hasFocus());
+        const visible=activeId?.trim().toLowerCase()===chatId.trim().toLowerCase()&&focused;
         if(notice&&(!visible||notice.kind==='reaction'))addNotice(currentUserId,notice,!!customRef.current[chatId]?.muted);
         if(!isUserMessage(incomingMessage))return;
         if(data.id!==undefined && canSendBackgroundControls())void peopleChatService.sendMessage(currentUserId,chatId,makeControl("delivered",String(data.id)),store.getState().messages.messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});
         setUnreadLedger(previous=>recordIncomingMessage(previous,incomingMessage,currentUserId,
-            visibleForRead.current,conversationIsFocused(document.visibilityState, document.hasFocus())));
+            activeId,focused));
 
     }),[currentUserId,dispatch,publishRoomMessage,roomBuffer,store,session]);
 
@@ -360,51 +382,101 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     // tải hàng loạt sẽ chặn cuộc trò chuyện đang được người dùng mở.
     // ChatWindow tải trang đầu khi người dùng chọn một cuộc trò chuyện.
 
-    // Gộp bạn bè và nhóm thành danh sách
+    // Only real direct conversations or explicitly saved contacts are listed.
+    // Opening a search result alone does not create a conversation in the sidebar.
     const chats = useMemo(() => {
-        const contactChats = [
-            ...friends.map(contact => mapContactToChat(contact, "people")),
-            ...groups.map(contact => ({...mapContactToChat(contact, "group"),displayName:groupDisplayName(groupAliases,contact.id)})),
-        ];
-
-        // Thêm cuộc trò chuyện vừa tìm thấy nếu chưa có trong danh sách.
-        if (selectedChat && !contactChats.some(chat => chat.id.toLowerCase() === selectedChat.id.toLowerCase())) {
-            contactChats.unshift(selectedChat);
-        }
-
-        return contactChats;
-    }, [friends, groups, selectedChat, groupAliases]);
+        const peers=new Map<string,ContactEntry>();
+        for(const contact of friends)if(!sameGroupName(contact.id,currentUserId)&&(savedContacts.some(name=>sameGroupName(name,contact.id))||hasDirectConversation(messages,currentUserId,contact.id)))peers.set(contact.id.toLowerCase(),contact);
+        for(const row of messages)if(isDirectConversationMessage(row,currentUserId,row.chatId)&&!peers.has(row.chatId.toLowerCase()))peers.set(row.chatId.toLowerCase(),mapUserToContact({name:row.chatId,type:0,actionTime:''},'friend'));
+        for(const name of savedContacts)if(!sameGroupName(name,currentUserId)&&!peers.has(name.toLowerCase()))peers.set(name.toLowerCase(),mapUserToContact({name,type:0,actionTime:''},'friend'));
+        return [...[...peers.values()].map(contact=>mapContactToChat(contact,'people')),...groups.map(contact=>({...mapContactToChat(contact,'group'),displayName:contact.name}))];
+    },[friends,groups,messages,currentUserId,savedContacts]);
 
     const refreshUserList = useCallback(():Promise<UserListItem[]|null> => {
         if(!isCurrentSession(session))return Promise.resolve(null);
         if(contactsRefresh.current)return contactsRefresh.current;
-        const revision=groupRevision.current;
         dispatch(setContactsLoading(true));dispatch(setContactsError(null));
         const task=(async()=>{
             try {
-                const items=await contactService.getUserList();
-                assertCurrentSession(session);
+                // Never apply a snapshot taken before a confirmed local mutation.
+                // Re-read with a fresh request, rather than share that stale promise.
+                const items=await readStableContactList(()=>{
+                    lastContactAttempt.current=Date.now();
+                    return contactService.getUserList({fresh:true});
+                },()=>groupRevision.current,()=>assertCurrentSession(session));
                 const current=store.getState().contacts;
-                const mergedFriends:ContactEntry[]=items.filter(item=>item.type===0).map(item=>{
-                    const existing=current.friends.find(friend=>sameGroupName(friend.id,item.name));
-                    return {...mapUserToContact(item,'friend'),id:existing?.id??item.name,online:existing?.online,onlineCheckedAt:existing?.onlineCheckedAt,recentIncomingAt:existing?.recentIncomingAt};
-                });
-                for(const friend of current.friends)if(!mergedFriends.some(item=>sameGroupName(item.id,friend.id)))mergedFriends.push(friend);
-                dispatch(setFriends(mergedFriends));
-                // A stale list cannot undo a CREATE/JOIN/OUT_ROOM confirmed during the request.
-                if(revision!==groupRevision.current)return null;
-                const serverGroups=items.filter(item=>item.type===1).map(item=>{
-                    const existing=current.groups.find(group=>sameGroupName(group.id,item.name));
-                    return {...mapUserToContact(item,'group'),id:existing?.id??item.name};
-                });
-                dispatch(setGroups(serverGroups));
-                for(const entry of roomBuffer.drain(serverGroups.map(group=>group.id))) {
-                    const group=serverGroups.find(g=>sameGroupName(g.id,entry.message.to));
-                    if(group)publishRoomMessage(entry.message,group,entry.receivedAt);
+                const known:UserListItem[]=[...current.friends.map(f=>({name:f.id,type:0 as const,actionTime:f.detail??''})),...current.groups.map(g=>({name:g.id,type:1 as const,actionTime:g.detail??''})),...savedContactsRef.current.map(name=>({name,type:0 as const,actionTime:''}))];
+                const candidates=directoryCandidates(items,known,currentUserId).sort((a,b)=>b.type-a.type);
+                // Never publish a raw directory row. Verify each candidate before it enters Redux.
+                // Read serially: the teacher API does not attach request IDs to history responses.
+                for(const item of candidates){
+                    assertCurrentSession(session);
+                    const key=activityKey(item), checked=candidateChecks.current.get(key);
+                    const unchanged=checked?.activity===item.actionTime;
+                    if(item.type===0){
+                        const currentFriends=store.getState().contacts.friends;
+                        const saved=savedContactsRef.current.some(name=>sameGroupName(name,item.name));
+                        let eligible=saved||hasDirectConversation(store.getState().messages.messages,currentUserId,item.name);
+                        if(!eligible&&!isHistoryUnsupported('people',item.name)&&!(unchanged&&Date.now()-checked!.at<120_000)){
+                            const result=await dispatch(fetchPeopleChatHistory({username:item.name,chatId:item.name,page:1,force:true}));
+                            assertCurrentSession(session);
+                            eligible=hasDirectConversation(store.getState().messages.messages,currentUserId,item.name);
+                            if(result.meta.requestStatus==='fulfilled')candidateChecks.current.set(key,{activity:item.actionTime,at:Date.now(),verified:eligible});
+                        }
+                        if(eligible){
+                            const latest=store.getState().contacts.friends;
+                            const existing=latest.find(f=>sameGroupName(f.id,item.name));
+                            const contact={...mapUserToContact(item,'friend'),online:existing?.online,onlineCheckedAt:existing?.onlineCheckedAt,recentIncomingAt:existing?.recentIncomingAt};
+                            dispatch(setFriends([...latest.filter(f=>!sameGroupName(f.id,item.name)),contact]));
+                        } else if(currentFriends.some(f=>sameGroupName(f.id,item.name))&&!hasDirectConversation(store.getState().messages.messages,currentUserId,item.name)&&!savedContactsRef.current.some(name=>sameGroupName(name,item.name))){
+                            dispatch(setFriends(store.getState().contacts.friends.filter(f=>!sameGroupName(f.id,item.name))));
+                        }
+                        continue;
+                    }
+                    const mutation=recentMembership.current.get(item.name.trim().toLowerCase());
+                    if(mutation&&!mutation.joined&&Date.now()<mutation.until)continue;
+                    const knownGroup=store.getState().contacts.groups.find(g=>sameGroupName(g.id,item.name));
+                    if(isHistoryUnsupported('room',item.name)||(unchanged&&Date.now()-checked!.at<(checked!.verified?25_000:60_000)))continue;
+                    const revision=groupRevision.current, version=roomAccessVersion(item.name);
+                    try{
+                        const result=await getRoomHistory(item.name,1,{signal:session,fallbackOnMalformed:false,fallbackOnTimeout:false});
+                        assertCurrentSession(session);
+                        if(revision!==groupRevision.current||version!==roomAccessVersion(item.name))continue;
+                        const verified=sameGroupName(result.room.name,item.name)&&isVerifiedRoomMember(currentUserId,result.room.user,result.room.owner??result.room.reportedOwner,result.serverConfirmed);
+                        candidateChecks.current.set(key,{activity:item.actionTime,at:Date.now(),verified});
+                        if(!verified){
+                            // A partial roster cannot create membership. If a previously verified room
+                            // is now unverified, hide it until a fresh positive response arrives.
+                            if(knownGroup){dispatch(removeGroup(knownGroup.id));setSelectedChat(previous=>previous?.kind==='group'&&sameGroupName(previous.name,knownGroup.id)?null:previous);}
+                            roomBuffer.discard(item.name);
+                            continue;
+                        }
+                        confirmRoomAccess(result.room.name,session);
+                        const contact=mapUserToContact({...item,name:result.room.name},'group');
+                        if(knownGroup&&knownGroup.id!==contact.id)dispatch(removeGroup(knownGroup.id));
+                        dispatch(setGroups([...store.getState().contacts.groups.filter(g=>!sameGroupName(g.id,contact.id)),contact]));
+                        dispatch(seedRoomSnapshot({chatId:roomChatId(contact.id),members:result.room.user??[],owner:result.room.owner??result.room.reportedOwner,messages:result.messages}));
+                        for(const entry of roomBuffer.drain(store.getState().contacts.groups.map(group=>group.id))){const group=store.getState().contacts.groups.find(g=>sameGroupName(g.id,entry.message.to));if(group)publishRoomMessage(entry.message,group,entry.receivedAt);}
+                    }catch(error){
+                        assertCurrentSession(session);
+                        // A transport failure is not proof of leaving. Never introduce an unknown room.
+                        if(roomAccessDenied(item.name))candidateChecks.current.set(key,{activity:item.actionTime,at:Date.now(),verified:false});
+                        else if(!knownGroup)candidateChecks.current.set(key,{activity:item.actionTime,at:Date.now(),verified:false});
+                        if(!roomAccessDenied(item.name)&&error instanceof Error&&/timeout|hết thời gian|mất kết nối|chưa xác nhận/i.test(error.message))throw error;
+                    }
                 }
-                setSelectedChat(previous=>previous?.kind==='group'&&!serverGroups.some(g=>sameGroupName(g.id,previous.name))?null:previous);
+                const verified=store.getState().contacts;
+                const serverGroups=verified.groups.filter(group=>!roomAccessDenied(group.id));
+                const mergedFriends=verified.friends;
+                setSelectedChat(previous=>{
+                    if(!previous)return previous;
+                    const group=previous.kind==='group';
+                    const canonical=(group?serverGroups:mergedFriends).find(entry=>sameGroupName(entry.id,previous.name));
+                    if(!canonical)return group?null:previous;
+                    return previous.id===(group?roomChatId(canonical.id):canonical.id)&&previous.name===canonical.name?previous:mapContactToChat(canonical,group?'group':'people');
+                });
                 setContactsInitialized(true);
-                return items;
+                return candidates.filter(item=>item.type===1?serverGroups.some(g=>sameGroupName(g.id,item.name)):mergedFriends.some(f=>sameGroupName(f.id,item.name))&&(savedContactsRef.current.some(name=>sameGroupName(name,item.name))||hasDirectConversation(store.getState().messages.messages,currentUserId,item.name))).map(item=>item.type===1?{...item,name:canonicalRoomName(item.name)}:item);
             } catch(error) {
                 if(isCurrentSession(session))dispatch(setContactsError(error instanceof Error?error.message:'Không tải được danh bạ.'));
                 return null;
@@ -415,7 +487,49 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         contactsRefresh.current=task;
         void task.finally(()=>{if(contactsRefresh.current===task)contactsRefresh.current=null;});
         return task;
-    },[dispatch,store,session,roomBuffer,publishRoomMessage]);
+    },[dispatch,store,session,roomBuffer,publishRoomMessage,currentUserId]);
+
+    // Explicit server denial overrides even a stale positive directory entry.
+    useEffect(()=>onRoomAccessDenied((name,message)=>{
+        if(!isCurrentSession(session))return;
+        roomBuffer.discard(name);
+        const matches=store.getState().contacts.groups.filter(g=>sameGroupName(g.id,name));
+        if(!matches.length)return;
+        groupRevision.current++;
+        recentMembership.current.delete(name.trim().toLowerCase());
+        for(const group of matches)dispatch(clearConversationMessages(roomChatId(group.id)));
+        dispatch(clearConversationMessages(roomChatId(name)));
+        dispatch(removeGroup(name));
+        setSelectedChat(previous=>previous?.kind==='group'&&sameGroupName(previous.name,name)?null:previous);
+        const notice=`Nhóm “${name}”: ${readableGroupError(new Error(message))} Hãy kiểm tra tên gốc và tham gia lại.`;
+        setGroupNotice(notice);
+        addMembershipNotice(currentUserId,notice,roomChatId(name));
+    }),[session,store,dispatch,roomBuffer,currentUserId]);
+
+    // A visible workspace follows server-side list changes even without reconnecting.
+    // All entry points share the same refresh promise; unknown-room events are throttled.
+    useEffect(()=>{
+        const refresh=()=>{
+            if(!isCurrentSession(session)||!websocketService.isAuthenticated()||!navigator.onLine||document.visibilityState!=='visible')return;
+            if(Date.now()-lastContactAttempt.current<CONTACT_LIST_EVENT_MIN_MS)return;
+            void refreshUserList();
+        };
+        requestContactRefresh.current=refresh;
+        const timer=window.setInterval(refresh,CONTACT_LIST_REFRESH_MS);
+        window.addEventListener('focus',refresh);
+        document.addEventListener('visibilitychange',refresh);
+        return ()=>{
+            requestContactRefresh.current=()=>{};
+            window.clearInterval(timer);
+            window.removeEventListener('focus',refresh);
+            document.removeEventListener('visibilitychange',refresh);
+        };
+    },[refreshUserList,session]);
+
+    // Refresh on entering the directory/group view, without waiting for the timer.
+    useEffect(()=>{
+        if(activeSection==='Nhóm'||activeSection==='Danh bạ')requestContactRefresh.current();
+    },[activeSection]);
 
     // After LOGIN/RE_LOGIN refresh membership, then catch up the open chat and changed/cached chats.
     // Sequential dispatch avoids flooding an API with no request IDs.
@@ -449,7 +563,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     const rows=(result.payload as {messages:{id:string}[]}).messages;
                     if(rows.length<50||known.size===0||rows.some(row=>known.has(row.id))) {ok=true;break;}
                 }
-                const key=`${target.kind==='room'?1:0}:${target.username.trim().toLowerCase()}`;
+                const key=activityKey({type:target.kind==='room'?1:0,name:target.username,actionTime:''});
                 if(ok&&snapshot.has(key))lastActivitySnapshot.current?.set(key,snapshot.get(key)!);
                 // Avoid a reconnect cascade if the uncorrelated response channel timed out.
                 if(failed)return;
@@ -467,26 +581,27 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         const latestByChat = new Map<string, typeof messages[number]>();
         for (const message of messages) {
             if (!afterClear(parseChatTime(message.createdAt),custom[message.chatId]?.clearedAt) || !isUserMessage(message) || message.id.startsWith('unverified:backup:') || isHidden(message,messagePreferences)) continue;
-            const key = message.chatId.toLowerCase();
+            const key = message.chatId;
             const previous = latestByChat.get(key);
             if (!previous || parseChatTime(message.orderAt ?? message.createdAt) >=
                 parseChatTime(previous.orderAt ?? previous.createdAt)) latestByChat.set(key, message);
         }
         return chats.map(chat => {
-            const latestMessage = latestByChat.get(chat.id.toLowerCase());
+            const latestMessage = latestByChat.get(chat.id);
             const preview = latestMessage ? mediaMessagePreview(visibleMessageContent(latestMessage.content)) : '';
             const history = historyByChat[chat.id];
             return {
                 ...chat,
-                displayName:custom[chat.id]?.nickname||chat.displayName,
+                displayName:chat.name,
+                localAlias:custom[chat.id]?.nickname || (chat.kind==='group'?groupDisplayName(groupAliases,chat.name):undefined),
                 unreadCount: getChatUnread(unreadLedger, chat.id),
                 manuallyUnread: isManuallyUnread(unreadLedger,chat.id),
                 lastMessage: latestMessage ? `${latestMessage.senderId.toLowerCase() === currentUserId.toLowerCase() ? "Bạn: " : ""}${preview}` : history?.error ? "Không tải được tin nhắn" : history?.loadedPages.includes(1) ? "Chưa có tin nhắn" : history?.loading ? "Đang tải tin nhắn…" : "Chưa tải tin nhắn",
                 time: latestMessage ? formatChatTime(latestMessage.createdAt) : (chat.actionTime&&Number.isFinite(parseChatTime(chat.actionTime))?formatChatTime(chat.actionTime):''),
                 lastActivity: Math.max((latestMessage?parseChatTime(latestMessage.orderAt??latestMessage.createdAt):0)||0,parseChatTime(chat.actionTime??'')||0),
             };
-        }).filter(c=>!custom[c.id]?.clearedAt||latestByChat.has(c.id.toLowerCase())).sort((a,b) => Number(!!custom[b.id]?.pinned)-Number(!!custom[a.id]?.pinned)||b.lastActivity - a.lastActivity);
-    }, [chats, messages, currentUserId, unreadLedger,messagePreferences,historyByChat,custom]);
+        }).filter(c=>!custom[c.id]?.clearedAt||latestByChat.has(c.id)).sort((a,b) => Number(!!custom[b.id]?.pinned)-Number(!!custom[a.id]?.pinned)||b.lastActivity - a.lastActivity);
+    }, [chats, messages, currentUserId, unreadLedger,messagePreferences,historyByChat,custom,groupAliases]);
 
     const filteredChats = useMemo(() => presentedChats.filter(chat =>
         !archivedIds.includes(chat.id) && [chat.name,chat.displayName??chat.name].some(name=>name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [presentedChats, query, archivedIds]);
@@ -502,10 +617,10 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     };
     const currentChat = useMemo(() => {
         if (!selectedChat) return selectedChat;
-        if(selectedChat.kind==='group')return {...selectedChat,displayName:custom[selectedChat.id]?.nickname||groupDisplayName(groupAliases,selectedChat.name)};
+        if(selectedChat.kind==='group')return {...selectedChat,displayName:selectedChat.name,localAlias:custom[selectedChat.id]?.nickname||groupDisplayName(groupAliases,selectedChat.name)};
         const friend = friends.find(item => item.id.toLowerCase() === selectedChat.id.toLowerCase());
-        return {...selectedChat, displayName:custom[selectedChat.id]?.nickname||selectedChat.displayName, online: friend?.online, recentIncomingAt:friend?.recentIncomingAt};
-    }, [selectedChat, friends, groupAliases,custom]);
+        return {...selectedChat, displayName:friend?.name??selectedChat.name, localAlias:custom[selectedChat.id]?.nickname, online: friend?.online, recentIncomingAt:friend?.recentIncomingAt};
+    }, [selectedChat, friends, groupAliases, custom]);
 
     const handleLogout = async () => {
         if (logoutBusy || !isCurrentSession(session)) return;
@@ -527,12 +642,16 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if (!isCurrentSession(session)) return;
         groupRevision.current++;
         roomBuffer.discard(roomName);
+        rememberMembership(recentMembership.current,makeGroupContact({name:roomName}),false);
+        candidateChecks.current.delete(activityKey({type:1,name:roomName,actionTime:''}));
         dispatch(removeGroup(roomName));
         dispatch(clearConversationMessages(roomChatId(roomName)));
         setUnreadLedger(previous => markChatRead(previous, roomChatId(roomName)));
+        markConversationNoticesRead(currentUserId,roomChatId(roomName));
         setSelectedChat(previous => previous?.kind === 'group' && sameGroupName(previous.name, roomName) ? null : previous);
         setGroupNotice(`Bạn đã rời nhóm “${roomName}”.`);
-        void refreshUserList().then(()=>{if(isCurrentSession(session))void refreshUserList();});
+        addMembershipNotice(currentUserId,`Bạn đã rời nhóm “${roomName}”.`);
+        void refreshUserList();
     };
 
     const leaveGroupFromDashboard = async (roomName: string) => {
@@ -555,7 +674,8 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         setActiveSection('Nhóm');
     };
 
-    const openCompose = (mode: "people" | "group" | "join" = "people") => {
+    const openCompose = (mode: "people" | "group" | "join" = "people", saveContact=false) => {
+        saveContactOnCompose.current=saveContact;
         setComposeMode(mode);
         setComposeValue("");
         setComposeError("");
@@ -565,50 +685,53 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const handleComposeSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         const value = composeValue.trim();
-        if (!isCurrentSession(session) || !value || composeBusy) return;
+        if (!isCurrentSession(session) || !value || composeInFlight.current) return;
+        composeInFlight.current=true;
         setComposeBusy(true);
         setComposeError("");
         try {
             if (composeMode === "group" || composeMode === "join") {
                 // The group is added only after CREATE_ROOM / JOIN_ROOM success from Backend.
                 const roomName = composeMode === "join" ? resolveRoomJoinInput(value) : value;
-                // GET_USER_LIST and successful JOIN/CREATE are the only sources of groups.
-                // An already confirmed member can open the room without a duplicate JOIN.
+                // A directory listing is not membership. Only skip JOIN after a fresh roster confirms this account.
                 const existing = composeMode === "join" ? store.getState().contacts.groups.find(g=>sameGroupName(g.id,roomName)) : undefined;
-                if (existing) {
-                    openGroup(existing);
-                    setComposeOpen(false);
-                    setComposeValue("");
-                    return;
-                }
-                const created = composeMode === "group" ? await createRoom(roomName) : await joinRoom(roomName);
+                const created=await performVerifiedRoomMembership(composeMode,roomName,session,existing?.name);
                 assertCurrentSession(session);
                 const contact = makeGroupContact(created);
                 groupRevision.current++;
+                rememberMembership(recentMembership.current,contact,true);
+                candidateChecks.current.delete(activityKey({type:1,name:contact.id,actionTime:''}));
+                // Use the canonical server name and fresh verified snapshot, not cached history.
+                for(const old of store.getState().contacts.groups.filter(g=>sameGroupName(g.id,contact.id))) {
+                    dispatch(clearConversationMessages(roomChatId(old.id)));
+                    dispatch(removeGroup(old.id));
+                }
+                dispatch(clearConversationMessages(roomChatId(created.name)));
                 dispatch(addGroup(contact));
                 const snapshot=parseRoomHistoryResponse({event:'CHAT_PEOPLE_GET_MES',status:'success',data:created},created.name);
-                // CREATE/JOIN confirmed the roster independently; only use validated rows.
-                dispatch(seedRoomSnapshot({chatId:roomChatId(created.name),members:created.user,owner:composeMode==='group'?currentUserId:undefined,messages:snapshot?.status==='success'?snapshot.messages:[]}));
+                if(snapshot?.status==='success')dispatch(seedRoomSnapshot({chatId:roomChatId(created.name),members:created.user,owner:created.owner,messages:snapshot.messages}));
                 for(const entry of roomBuffer.drain(store.getState().contacts.groups.map(group=>group.id))) {
                     const group=store.getState().contacts.groups.find(g=>sameGroupName(g.id,entry.message.to));
                     if(group)publishRoomMessage(entry.message,group,entry.receivedAt);
                 }
                 openGroup(contact);
-                void refreshUserList().then(()=>{if(isCurrentSession(session))void refreshUserList();});
-                setGroupNotice(composeMode === 'group'
-                    ? `Đã tạo nhóm “${created.name}” và được máy chủ xác nhận.`
-                    : `Đã tham gia nhóm “${created.name}” thành công.`);
+                void refreshUserList();
+                const title=composeMode === 'group'
+                    ? `Đã tạo nhóm “${created.name}” thành công (server đã xác minh).`
+                    : `Đã tham gia nhóm “${created.name}” thành công (server đã xác minh).`;
+                setGroupNotice(title);
+                addMembershipNotice(currentUserId,title,roomChatId(created.name));
             } else {
-                await handleSearchUser(value);
+                await handleSearchUser(value,saveContactOnCompose.current);
             }
             setComposeOpen(false);
             setComposeValue("");
         } catch (error) {
             setComposeError(readableGroupError(error));
-        } finally { setComposeBusy(false); }
+        } finally { composeInFlight.current=false;setComposeBusy(false); }
     };
 
-    const handleSearchUser = async (username: string) => {
+    const handleSearchUser = async (username: string, saveContact=false) => {
         const user = username.trim();
 
         if (!isCurrentSession(session) || !user || searchingUser) return;
@@ -659,13 +782,17 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 onlineCheckedAt: online === undefined ? undefined : Date.now(),
             };
 
+            if(saveContact&&!savedContactsRef.current.some(name=>sameGroupName(name,user))){
+                const next=[...savedContactsRef.current,user];savedContactsRef.current=next;setSavedContacts(next);saveSavedContacts(currentUserId,next);
+            }
             // Không thêm trùng tài khoản.
-            const alreadyExists = friends.some(
+            const latestFriends=store.getState().contacts.friends;
+            const alreadyExists = latestFriends.some(
                 friend => friend.name.toLowerCase() === user.toLowerCase()
             );
 
             if (!alreadyExists) {
-                dispatch(setFriends([...friends, newContact]));
+                dispatch(setFriends([...latestFriends, newContact]));
             }
 
             // Mở cuộc trò chuyện và xóa badge ngay, kể cả khi chọn từ tìm kiếm.
@@ -733,24 +860,28 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             <Sidebar notificationCount={noticeCount} unreadCount={unreadTotal} activeSection={notificationsOpen ? "Thông báo" : activeSection} onSectionChange={(section) => {if(section === "Thông báo"){setNotificationsOpen(true);return;}setNotificationsOpen(false);setSettingsOpen(false);setActiveSection(section); if(section !== "Cài đặt")setSelectedChat(null);}} settingsOpen={settingsOpen}
                      onSettingsToggle={() => {setNotificationsOpen(false);setSettingsOpen(true);setActiveSection("Cài đặt");}} onLogout={handleLogout}/>
 
-            {notificationsOpen ? <NotificationPage key={currentUserId} user={currentUserId} rows={noticeRows} onOpen={n=>{const c=presentedChats.find(x=>x.id===n.chatId);if(c)openConversation(c);}}/> : activeSection === "Lưu trữ" ? <ArchivePage chats={presentedChats} archivedIds={archivedIds} onToggle={toggleArchive} onOpen={c=>openConversation(c)} onDelete={deleteChat}/>  : activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={value=>saveUserPreferences(currentUserId,{...preferences,theme:value})} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
+            {notificationsOpen ? <NotificationPage key={currentUserId} user={currentUserId} rows={noticeRows} onOpen={n=>{const c=chats.find(x=>x.id===n.chatId);if(c)openConversation(c);}}/> : activeSection === "Lưu trữ" ? <ArchivePage chats={presentedChats} archivedIds={archivedIds} onToggle={toggleArchive} onOpen={c=>openConversation(c)} onDelete={deleteChat}/>  : activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={value=>saveUserPreferences(currentUserId,{...preferences,theme:value})} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
                 onRefresh={() => { void refreshUserList(); }}
                 onCreateRoom={() => openCompose("group")}
                 onJoinRoom={() => openCompose("join")}
                 onOpenGroup={openGroup}
                 currentUserId={currentUserId}
-                onAddFriend={() => openCompose("people")}
+                onAddFriend={() => openCompose("people",true)}
+                savedContactNames={savedContacts}
                 onOpenFriend={entry => openConversation(mapContactToChat(entry, "people"))}
             /> : <>
                 {activeSection === "Cuộc gọi" ? <CallDirectory friends={friends} username={currentUserId}/> : activeSection === "Yêu thích" ? <FavoriteDirectory chats={presentedChats.filter(c=>pinnedIds.includes(c.id))} selectedId={selectedChat?.id} onSelect={chat=>openConversation(chat,true)} onRemove={id=>{toggleFavorite(id);if(selectedChat?.id===id)setSelectedChat(null);}}/> : <ChatList
                     chats={activeSection === "Nhóm" ? filteredChats.filter(chat => chat.kind === "group") : activeSection === "Yêu thích" ? filteredChats.filter(chat => pinnedIds.includes(chat.id)) : activeSection === "Cuộc gọi" ? [] : filteredChats}
-                    custom={custom} onCustomize={changeCustom} onUnread={markUnread} onRead={id=>setUnreadLedger(old=>markChatRead(old,id))} onDelete={deleteChat} onArchive={toggleArchive}
+                    custom={custom} onCustomize={changeCustom} onUnread={markUnread} onRead={id=>{setUnreadLedger(old=>markChatRead(old,id));markConversationNoticesRead(currentUserId,id);}} onDelete={deleteChat} onArchive={toggleArchive}
                     selectedId={selectedChat?.id}
                     onSelect={chat=>openConversation(chat)}
                     query={query}
                     onQueryChange={setQuery}
                     onSearchUser={handleSearchUser}
                     searchingUser={searchingUser}
+                    onRefresh={()=>{void refreshUserList();}}
+                    listLoading={contactsLoading}
+                    listError={contactsError}
                     groupMode={activeSection === 'Nhóm'}
                     groupRole={chat=>groupOwnership(currentUserId,historyByChat[chat.id])}
                     onCompose={() => openCompose(activeSection === "Nhóm" ? "group" : "people")}
@@ -785,10 +916,6 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                                                 unreadCount={noticeCount} onOpenNotifications={() => setNotificationsOpen(true)}
                                                 onBack={() => setSelectedChat(null)} onCompose={() => openCompose("people")} onOpenSettings={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}}/>
                                 </>}
-                    {groupNotice && activeSection === 'Nhóm' && <div className="lyra-group-notification" role="status">
-                        <i className="bi bi-check-circle" /> {groupNotice}
-                        <button type="button" aria-label="Đóng thông báo nhóm" onClick={() => setGroupNotice('')}>×</button>
-                    </div>}
                     <div className="lyra-status-dock">
                         <span className={`api-state ${connectionStatus === "CONNECTED" ? "connected" : ""}`}><i className="bi bi-wifi"/> {authConnectionState === "offline" ? "Tạm mất kết nối — phiên đăng nhập vẫn được giữ" : authConnectionState === "reconnecting" ? "Đang khôi phục kết nối..." : connectionStatus === "CONNECTED" ? "Đã kết nối API" : connectionStatus === "CONNECTING" ? "Đang kết nối" : "Mất kết nối API"}</span>
                         <button onClick={() => void refreshChats()}><i className="bi bi-arrow-repeat"/> Làm mới hội thoại</button>
@@ -798,9 +925,13 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     </div>
                 </section>
             </>}
+            {groupNotice && <div className="lyra-group-notification lyra-group-toast" role="status" aria-live="polite">
+                <i className="bi bi-check-circle-fill" aria-hidden="true"/><span>{groupNotice}</span>
+                <button type="button" aria-label="Đóng thông báo nhóm" onClick={() => setGroupNotice('')}>×</button>
+            </div>}
             {composeOpen && <div className="lyra-modal-backdrop" onMouseDown={(e) => {if (e.target === e.currentTarget && !composeBusy) setComposeOpen(false);}}>
                 <form className="lyra-modal" onSubmit={event => {void handleComposeSubmit(event);}}>
-                    <h2>{composeMode === "group" ? "Tạo nhóm mới (API 6)" : composeMode === "join" ? "Tham gia nhóm (JOIN_ROOM)" : "Tạo cuộc trò chuyện"}</h2>
+                    <h2>{composeMode === "group" ? "Tạo nhóm mới (API 6)" : composeMode === "join" ? "Tham gia nhóm (JOIN_ROOM)" : saveContactOnCompose.current ? "Lưu liên hệ vào danh bạ" : "Tạo cuộc trò chuyện"}</h2>
                     <div className="lyra-compose-tabs" role="group" aria-label="Loại cuộc trò chuyện">
                         <button type="button" className={composeMode === "people" ? "is-active" : ""} aria-pressed={composeMode === "people"} disabled={composeBusy} onClick={() => { setComposeMode("people"); setComposeValue(""); setComposeError(""); }}>Cá nhân</button>
                         <button type="button" className={composeMode === "group" ? "is-active" : ""} aria-pressed={composeMode === "group"} disabled={composeBusy} onClick={() => { setComposeMode("group"); setComposeValue(""); setComposeError(""); }}>Tạo nhóm</button>

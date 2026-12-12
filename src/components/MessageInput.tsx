@@ -1,3 +1,4 @@
+import { clientId } from "../utils/clientId.ts";
 import { verifiedMediaRoomMembers } from '../services/groupMediaRoster.ts';
 import { groupPoll, groupAnnouncement } from '../services/groupContent.ts';
 import MediaDraft, {type DraftFile} from './MediaDraft';
@@ -10,6 +11,7 @@ import { type FormEvent, useState, useEffect, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { addMessage, setMessageStatus, replaceMessage, fetchPeopleChatHistory, fetchRoomChatHistory } from "../features/messages/messagesSlice";
 import { peopleChatService, UnconfirmedSendError, canSendBackgroundControls } from "../services/peopleChatService";
+import { roomAccessDenied, roomAccessVersion } from '../services/roomAccessState.ts';
 import { sendRoomMessage } from "../services/roomChatService.ts";
 import { roomNameFromChatId } from "../services/roomChatProtocol.ts";
 import { MAX_MEDIA_ATTACHMENTS, makeMediaMessage } from "../services/mediaMessages.ts";
@@ -35,7 +37,7 @@ type MessageInputProps = {
 export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, onMessageSent, isGroup = false, replyTo, mentionRequest, onCancelReply }: MessageInputProps) {
   const [workspaceSession] = useState(currentSessionSignal);
   const voice = useVoiceRecorder(workspaceSession);
-  const roomGrant = useRef<{draft:DraftFile[];at:number;promise:Promise<string[]>}|null>(null);
+  const roomGrant = useRef<{draft:DraftFile[];at:number;version:number;promise:Promise<string[]>}|null>(null);
   const [content, setContent] = useState(() => readDraft(currentUserId, chatId));
   // Tự động lưu bản nháp theo tài khoản/hội thoại ngay khi nội dung thay đổi.
   useEffect(() => saveDraft(currentUserId, chatId, content), [currentUserId, chatId, content]);
@@ -124,11 +126,11 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
     const trimmedContent = value.trim();
     if (!trimmedContent) return;
     if (sendBusyRef.current) throw new Error("Đang gửi một tin nhắn khác, vui lòng thử lại.");
-    sendBusyRef.current = true;
-    setSending(true);
     const knownMessageIds = messages.filter(m => m.chatId === chatId).map(m => m.id);
     const sentAt = new Date().toISOString();
-    const optimisticId = `local:${crypto.randomUUID()}`;
+    const optimisticId = `local:${clientId()}`;
+    sendBusyRef.current = true;
+    setSending(true);
     if (clearInput) setContent("");
     dispatch(addMessage({
       id: optimisticId, chatId, senderId: currentUserId, senderName: currentUserId,
@@ -146,6 +148,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
       if (clearInput) onCancelReply?.();
     } catch (error) {
       if (isCurrentSession(session)) {
+        if(isGroup && clearInput && roomAccessDenied(roomNameFromChatId(chatId))) {saveDraft(currentUserId,chatId,content.trim()||trimmedContent);}
         const uncertain = error instanceof UnconfirmedSendError;
         dispatch(setMessageStatus({chatId,id:optimisticId,status:uncertain?'unconfirmed':'failed'}));
         if (uncertain) {
@@ -214,9 +217,11 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
 
   const getRoomMembers=()=>{
     const now=Date.now();
-    if(roomGrant.current&&roomGrant.current.draft===mediaDraft&&now-roomGrant.current.at<15000)return roomGrant.current.promise;
+    const room=roomNameFromChatId(chatId);
+    const version=roomAccessVersion(room);
+    if(!roomAccessDenied(room)&&roomGrant.current&&roomGrant.current.version===version&&roomGrant.current.draft===mediaDraft&&now-roomGrant.current.at<15000)return roomGrant.current.promise;
     const promise=verifiedMediaRoomMembers(roomNameFromChatId(chatId),currentUserId,workspaceSession);
-    if(mediaDraft){roomGrant.current={draft:mediaDraft,at:now,promise};void promise.catch(()=>{if(roomGrant.current?.promise===promise)roomGrant.current=null;});}
+    if(mediaDraft){roomGrant.current={draft:mediaDraft,at:now,version,promise};void promise.catch(()=>{if(roomGrant.current?.promise===promise)roomGrant.current=null;});}
     return promise;
   };
   const sendAlbum=async(value:string)=>{

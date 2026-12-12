@@ -14,6 +14,9 @@ type ChatListProps = {
   onSearchUser: (username: string) => void;
   searchingUser: boolean;
   onCompose: () => void;
+  onRefresh?:()=>void;
+  listLoading?:boolean;
+  listError?:string|null;
   groupMode?: boolean;
   groupRole?: (chat: Chat) => string;
 };
@@ -24,7 +27,7 @@ type SearchResult = {
   error: string;
 };
 
-export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false, groupRole,custom,onCustomize,onUnread,onRead,onDelete,onArchive}: ChatListProps) {
+export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false, groupRole,onRefresh,listLoading,listError,custom,onCustomize,onUnread,onRead,onDelete,onArchive}: ChatListProps) {
   const [groupFilter,setGroupFilter]=useState("all");
   const [groupSort,setGroupSort]=useState(false);
   const [filter, setFilter] = useState<"all" | "people" | "group" | "unread">("all");
@@ -35,7 +38,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
   // Các cuộc trò chuyện hiện có
   const filteredChats = useMemo(() =>
           chats.filter((chat) =>
-              (groupMode ? chat.kind === 'group' && (groupFilter === 'all' || groupRole?.(chat) === groupFilter) : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount||chat.manuallyUnread) : (chat.kind ?? "people") === filter)) && [chat.name,chat.displayName??chat.name].some(name=>name.toLowerCase().includes(keyword.toLowerCase()))
+              (groupMode ? chat.kind === 'group' && (groupFilter === 'all' || groupRole?.(chat) === groupFilter) : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount||chat.manuallyUnread) : (chat.kind ?? "people") === filter)) && [chat.name,chat.localAlias??chat.name].some(name=>name.toLowerCase().includes(keyword.toLowerCase()))
           ).sort((a,b)=>groupMode && groupSort ? a.name.localeCompare(b.name,"vi") : 0), [chats, keyword, filter, groupMode, groupFilter, groupRole, groupSort]
   );
 
@@ -43,7 +46,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
   const existingChat = useMemo(() =>
           chats.find(
               (chat) =>
-                  [chat.name,chat.displayName??chat.name].some(name=>name.toLowerCase() === keyword.toLowerCase())
+                  [chat.name,chat.localAlias??chat.name].some(name=>name.toLowerCase() === keyword.toLowerCase())
           ), [chats, keyword]
   );
 
@@ -121,10 +124,14 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
               <h1>{groupMode ? 'Nhóm trò chuyện' : 'Tin nhắn'}</h1>
             </div>
 
+            <div className="lyra-list-actions">
+            {onRefresh && <button type="button" className="filter-toggle-button" title="Đồng bộ danh sách" aria-label="Đồng bộ danh sách" disabled={listLoading} onClick={onRefresh}><i className={`bi bi-${listLoading?'hourglass-split':'arrow-clockwise'}`}/></button>}
             <button className="compose-button" aria-label={groupMode ? 'Tạo nhóm mới' : 'Tạo tin nhắn mới'} onClick={onCompose}>
               <i className={`bi bi-${groupMode ? "plus-lg" : "pencil-square"}`}/>
             </button>
+            </div>
           </div>
+          {listError && <p className="lyra-list-sync-error" role="alert">Không đồng bộ được danh sách. <button type="button" disabled={listLoading} onClick={onRefresh}>Thử lại</button></p>}
 
           <div className="chat-search-row"><label className="search-box">
             <svg viewBox="0 0 24 24" aria-hidden="true">

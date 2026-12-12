@@ -4,3 +4,7 @@
  */
 export const HISTORY_REFRESH_MS = 60_000;
 export const PRESENCE_REFRESH_MS = 120_000;
+
+// Refresh membership and contacts, not all message histories.
+export const CONTACT_LIST_REFRESH_MS = 30_000;
+export const CONTACT_LIST_EVENT_MIN_MS = 5_000;

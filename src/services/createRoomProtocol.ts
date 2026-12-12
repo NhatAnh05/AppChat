@@ -4,6 +4,9 @@ export type CreatedRoom = {
   name: string;
   user: CreatedRoomMember[];
   chatMess: unknown[];
+  /** A fresh room history and roster verified the authenticated user. */
+  membershipVerifiedByHistory?: true;
+  owner?: string;
 };
 
 export type CreateRoomResponse =
@@ -45,7 +48,13 @@ export function parseCreateRoomResponse(input: unknown): CreateRoomResponse | nu
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return {status:'error',message:'CREATE_ROOM: data không phải đối tượng nhóm theo chat_API.xlsx (cần name, user, chatMess). Kiểm tra phòng đã tồn tại trước khi thử lại.'};
   }
-  const room = data as Record<string, unknown>;
+  const outer = data as Record<string, unknown>;
+  const nested = [outer.room, outer.data].filter((v): v is Record<string,unknown> => !!v && typeof v==='object' && !Array.isArray(v));
+  const sources = [outer,...nested];
+  const names=sources.filter(v=>Object.hasOwn(v,'name')).map(v=>v.name);
+  const pick=(keys:string[])=>{const values=sources.flatMap(v=>keys.filter(k=>Object.hasOwn(v,k)).map(k=>v[k]));return values.length===1?values[0]:undefined;};
+  const room={name:names.length && names.every(v=>typeof v==='string' && v.trim().toLowerCase()===String(names[0]).trim().toLowerCase())?names[0]:undefined,
+    user:pick(['user','userList']),chatMess:pick(['chatMess','chatData'])};
   if (typeof room.name !== 'string' || !room.name.trim()) {
     return {status:'error',message:'CREATE_ROOM: thiếu data.name (tên nhóm dạng chuỗi) trong phản hồi máy chủ. Kiểm tra phòng đã tồn tại trước khi thử lại.'};
   }
@@ -61,13 +70,17 @@ export function parseCreateRoomResponse(input: unknown): CreateRoomResponse | nu
       return {status:'error',message:`CREATE_ROOM: data.user[${index}] phải là đối tượng thành viên {id, name}.`};
     }
     const member = item as Record<string, unknown>;
-    if (!Number.isInteger(member.id)) {
+    const id=typeof member.id==='string' && /^\d+$/.test(member.id)?Number(member.id):member.id;
+    if (!Number.isSafeInteger(id)) {
       return {status:'error',message:`CREATE_ROOM: data.user[${index}].id phải là số nguyên theo chat_API.xlsx.`};
     }
     if (typeof member.name !== 'string' || !member.name.trim()) {
       return {status:'error',message:`CREATE_ROOM: data.user[${index}].name phải là tên thành viên dạng chuỗi.`};
     }
-    members.push({id: member.id as number, name: member.name.trim()});
+    const name=member.name.trim();
+    const previous=members.find(m=>m.id===id||m.name.toLowerCase()===name.toLowerCase());
+    if(previous){if(previous.id!==id||previous.name.toLowerCase()!==name.toLowerCase())return {status:'error',message:'CREATE_ROOM: danh sách thành viên mâu thuẫn.'};continue;}
+    members.push({id: id as number, name});
   }
   return {status:'success',room:{name:room.name.trim(),user:members,chatMess:room.chatMess}};
 }

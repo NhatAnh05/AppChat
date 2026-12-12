@@ -10,10 +10,13 @@ export type UnreadLedger = {
   unread: Record<string, string[]>;
   manualUnread?: string[];
   newestByChat?: Record<string, number>;
+  /** Notification IDs already reconciled, including those later marked read. */
+  handledNoticeIds?: string[];
 };
 
 const MAX_KNOWN = 12000;
 const MAX_PER_CHAT = 300;
+const MAX_HANDLED_NOTICES = 1000;
 export const emptyUnreadLedger = (): UnreadLedger => ({version: 1, initialized: false, initializedChats: [], known: [], unread: {}});
 const eligible=(message:ChatMessage)=>!message.id.startsWith('unverified:backup:')&&!['reaction','control'].includes(parseInteraction(message.content)?.kind??'')&&Boolean(message.content.trim());
 const normalize = (value: string): string => value.trim().toLocaleLowerCase();
@@ -55,7 +58,8 @@ export function readUnreadLedger(account: string, storage?: Pick<Storage, 'getIt
     }
     const newestByChat:Record<string,number>=Object.create(null);
     for(const [chat,time] of Object.entries(state.newestByChat??{}))if(typeof time==='number'&&Number.isFinite(time))newestByChat[normalize(chat)]=time;
-    return {version: 1, initialized: state.initialized, initializedChats, known, unread,newestByChat,manualUnread:Array.isArray(state.manualUnread)?[...new Set(state.manualUnread.filter((v):v is string=>typeof v==='string').map(normalize))]:[]};
+    const handledNoticeIds=Array.isArray(state.handledNoticeIds)?state.handledNoticeIds.filter((id):id is string=>typeof id==='string').slice(-MAX_HANDLED_NOTICES):[];
+    return {version: 1, initialized: state.initialized, initializedChats, known, unread,newestByChat,handledNoticeIds,manualUnread:Array.isArray(state.manualUnread)?[...new Set(state.manualUnread.filter((v):v is string=>typeof v==='string').map(normalize))]:[]};
   } catch { return emptyUnreadLedger(); }
 }
 
@@ -149,4 +153,47 @@ export function reconcileUnreadMessages(ledger: UnreadLedger, messages: readonly
   }
   if (!changed) return ledger;
   return {...ledger,version: 1, initialized: true, initializedChats: [...allChats], known: [...known].slice(-MAX_KNOWN), unread,newestByChat};
+}
+
+/** The notification center is evidence of an incoming event, even if the history
+ * baseline already classified its ID as known. Reconcile once per notification,
+ * without counting reactions, membership events, or a second ID for the same row.
+ * Reading/deleting a notification is not the same as reading the conversation.
+ */
+export function reconcileUnreadNotices(ledger: UnreadLedger,
+    notices: readonly {id:string; kind:string; chatId?:string; read:boolean}[],
+    messages: readonly ChatMessage[], activeChatId:string|null, isVisible:boolean):UnreadLedger {
+  const handled=new Set(ledger.handledNoticeIds??[]);
+  const known=new Set(ledger.known);
+  const unread={...ledger.unread};
+  const byNotice=new Map<string,ChatMessage>();
+  for(const message of messages){
+    if(!eligible(message))continue;
+    const chat=normalize(message.chatId);
+    byNotice.set(`${chat}:${message.id}`,message);
+    if(message.reconciledLiveId)byNotice.set(`${chat}:${message.reconciledLiveId}`,message);
+  }
+  let changed=false;
+  // Oldest first so capping the ledger preserves the most recent notices.
+  for(const notice of [...notices].reverse()){
+    if(!notice.chatId||!['message','group','mention','group-invite'].includes(notice.kind))continue;
+    const chat=normalize(notice.chatId);
+    if(!chat||!notice.id.startsWith(`${notice.chatId}:`))continue;
+    const rawId=notice.id.slice(notice.chatId.length+1);
+    if(!rawId)continue;
+    const noticeKey=`${chat}:${rawId}`;
+    if(handled.has(noticeKey))continue;
+    handled.add(noticeKey);changed=true;
+    if(notice.read||(isVisible&&chat===normalize(activeChatId??'')))continue;
+    const message=byNotice.get(noticeKey);
+    const identity=`${chat}|id|${rawId}`;
+    const keys=message?messageKeys(message):[identity];
+    const aliases=new Set([identity,...keys, ...(message?.reconciledLiveId?[`${chat}|id|${message.reconciledLiveId}`]:[])]);
+    const existing=unread[chat]??[];
+    // A history row may already have counted this exact event under its server ID.
+    const alreadyCounted=existing.some(id=>aliases.has(id));
+    if(!alreadyCounted)unread[chat]=[...existing,keys.at(-1)!].slice(-MAX_PER_CHAT);
+    for(const id of aliases)known.add(id);
+  }
+  return changed?{...ledger,unread,known:[...known].slice(-MAX_KNOWN),handledNoticeIds:[...handled].slice(-MAX_HANDLED_NOTICES)}:ledger;
 }

@@ -2,6 +2,7 @@ export type Chat = {
   id: string
   name: string
   displayName?: string
+  localAlias?: string
   avatar: string
   avatarColor: string
   lastActivity?: number

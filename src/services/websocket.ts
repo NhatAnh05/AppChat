@@ -144,11 +144,13 @@ export class WebSocketService {
             ? maybeInner as Record<string, unknown> : outer;
         if (typeof packet.event !== 'string') return;
         const status = (packet.status ?? outer.status);
+        const payload = packet.data && typeof packet.data==='object' && !Array.isArray(packet.data) ? packet.data as Record<string,unknown> : undefined;
+        const nested = payload?.data && typeof payload.data==='object' && !Array.isArray(payload.data) ? payload.data as Record<string,unknown> : undefined;
         const message: WebSocketMessage = {
             event: packet.event,
             status: status === 'success' || status === 'error' ? status : undefined,
             data: packet.data,
-            mes: typeof packet.mes === 'string' ? packet.mes : typeof outer.mes === 'string' ? outer.mes : undefined,
+            mes: typeof packet.mes === 'string' ? packet.mes : typeof outer.mes === 'string' ? outer.mes : typeof payload?.mes === 'string' ? payload.mes : typeof nested?.mes === 'string' ? nested.mes : status==='error' && typeof packet.data==='string' ? packet.data : undefined,
         };
         this.log({ at: new Date().toLocaleTimeString('vi-VN'), direction: 'NHẬN', event: message.event, status: message.status });
         for (const callback of [...(this.messages.get(message.event) ?? [])]) callback(message);

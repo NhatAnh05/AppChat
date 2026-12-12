@@ -36,7 +36,7 @@ globalThis.RTCPeerConnection=FakeRTC;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(check){for(let i=0;i<100;i++){if(check())return;await sleep(5);}assert.fail('Timed out awaiting mock operation');}
 async function login(){disconnectLoginSession();const p=loginAccount({username:'Alice',password:'fake'});const s=FakeSocket.instances.at(-1);s.open();s.receive({event:'LOGIN',status:'success',data:{RE_LOGIN_CODE:'fake-token'}});await p;return s;}
-function rosterResponse(s,names){const event=s.sent.filter(x=>['GET_ROOM_CHAT_MES','CHAT_PEOPLE_GET_MES'].includes(x.data.event)).at(-1).data.event;s.receive({event,status:'success',data:{name:'Nhóm A',chatMess:[],...(names===null?{}:{user:names.map((name,i)=>({name,id:i+1}))})}});}
+function rosterResponse(s,names,own,status='success'){const event=s.sent.filter(x=>['GET_ROOM_CHAT_MES','CHAT_PEOPLE_GET_MES'].includes(x.data.event)).at(-1).data.event;s.receive({event,status,data:{name:'Nhóm A',chatMess:[],...(own?{own}:{}),...(names===null?{}:{user:names.map((name,i)=>({name,id:i+1}))})}});}
 const historyCount=s=>s.sent.filter(x=>['GET_ROOM_CHAT_MES','CHAT_PEOPLE_GET_MES'].includes(x.data.event)).length;
 const mediaSignals=s=>s.sent.filter(x=>x.data.event==='SEND_CHAT').map(x=>({to:x.data.data.to,...JSON.parse(x.data.data.mes.slice('LYRA_CALL_V1:'.length))}));
 function offer(s,ref,from){const transferId=crypto.randomUUID();s.receive({event:'SEND_CHAT',status:'success',data:{name:from,to:'Alice',type:0,mes:'LYRA_CALL_V1:'+JSON.stringify({type:'media-offer',transferId,ref,sdp:'v=0\r\n',at:Date.now()})}});return transferId;}
@@ -58,9 +58,38 @@ test('prepare all four large media kinds for group, store one original for multi
  await storePeerMedia('Bob',ref,new Blob([bytes],{type:mime}),session);assert.equal((await readPeerMedia('Bob',ref,session)).size,5000);assert.equal(await readPeerMediaForRequester('Bob','Carol',ref,session),null);
  }
 });
-test('group roster uses confirmed server response; coalesces reads and rejects missing/self-absent roster',async()=>{const s=await login();try{const session=currentSessionSignal();const a=verifiedMediaRoomMembers('Nhóm A','Alice',session),b=verifiedMediaRoomMembers('Nhóm A','Alice',session);assert.equal(a,b);await until(()=>historyCount(s)===1);rosterResponse(s,members);assert.deepEqual(await a,members);const c=verifiedMediaRoomMembers('Nhóm A','Alice',session);await until(()=>historyCount(s)===2);rosterResponse(s,null);await assert.rejects(c,/danh sách thành viên/);const d=verifiedMediaRoomMembers('Nhóm A','Alice',session);await until(()=>historyCount(s)===3);rosterResponse(s,['Bob']);await assert.rejects(d,/không còn/);}finally{disconnectLoginSession();}});
+test('group roster uses confirmed server response; coalesces reads and rejects missing/self-absent roster',async()=>{const s=await login();try{const session=currentSessionSignal();const a=verifiedMediaRoomMembers('Nhóm A','Alice',session),b=verifiedMediaRoomMembers('Nhóm A','Alice',session);assert.equal(a,b);await until(()=>historyCount(s)===1);rosterResponse(s,members);assert.deepEqual(await a,members);const c=verifiedMediaRoomMembers('Nhóm A','Alice',session);await until(()=>historyCount(s)===2);rosterResponse(s,null);await assert.rejects(c,/danh sách thành viên/);const d=verifiedMediaRoomMembers('Nhóm A','Alice',session);await until(()=>historyCount(s)===3);rosterResponse(s,['Bob']);await assert.rejects(d,/chưa xác minh/);}finally{disconnectLoginSession();}});
 test('responder authorizes two recipients concurrently; denies outsiders and removed members before RTC',async()=>{const s=await login();const session=currentSessionSignal();const bytes=new Uint8Array(5000).fill(3);const ref={...groupRef,sha256:await sha256(bytes.buffer)};await storePeerMedia('Alice',ref,new Blob([bytes],{type:ref.mime}),session,members);const cleanup=startHybridMediaResponder('Alice',session);try{
  const b=offer(s,ref,'Bob'),c=offer(s,ref,'Carol');await until(()=>historyCount(s)===1);rosterResponse(s,members);await until(()=>mediaSignals(s).filter(x=>x.type==='media-answer').length===2);assert.deepEqual(new Set(mediaSignals(s).filter(x=>x.type==='media-answer').map(x=>x.transferId)),new Set([b,c]));assert.equal(FakeRTC.instances.length,2);
  // Close active transfers before requesting more.
  cleanup();const stop=startHybridMediaResponder('Alice',session);try{const outsider=offer(s,ref,'Mallory');await until(()=>mediaSignals(s).some(x=>x.transferId===outsider));assert.equal(mediaSignals(s).find(x=>x.transferId===outsider).type,'media-deny');assert.equal(historyCount(s),1);const removed=offer(s,ref,'Bob');await until(()=>historyCount(s)===2);rosterResponse(s,['Alice','Carol']);await until(()=>mediaSignals(s).some(x=>x.transferId===removed));assert.equal(mediaSignals(s).find(x=>x.transferId===removed).type,'media-deny');assert.equal(FakeRTC.instances.length,2);}finally{stop();}
  }finally{cleanup();disconnectLoginSession();}});
+
+test('Owner omitted from userList can prepare group media using fresh own, without granting historical senders',async()=>{
+ const s=await login();try{
+  const session=currentSessionSignal();
+  for(const [index,[mime,kind,name]] of [['image/jpeg','image','owner.jpg'],['video/mp4','video','owner.mp4'],['application/pdf','file','owner.pdf'],['audio/wav','audio','owner.wav']].entries()){
+   const file=new File([new Uint8Array(5000).fill(42)],name,{type:mime});
+   const pending=uploadMedia(file,kind,'Alice','Nhóm A',true,session);
+   await until(()=>historyCount(s)===index+1);rosterResponse(s,['Bob'],'Alice');
+   const media=await pending;const ref=parsePeerUrl(media.url);assert.equal(ref.owner,'Alice');assert.equal(ref.scope,'room');
+   assert.equal((await readPeerMediaForRequester('Alice','Bob',ref,session)).size,5000);
+   assert.equal(await readPeerMediaForRequester('Alice','Khoi60',ref,session),null);
+  }
+ }finally{disconnectLoginSession();}
+});
+test('Fresh owner metadata also allows another member to receive from the creator, statusless owner cannot grant access',async()=>{
+ const s=await login();try{
+  const session=currentSessionSignal();
+  const p=verifiedMediaRoomMembers('Nhóm A','Alice',session);await until(()=>historyCount(s)===1);rosterResponse(s,['Alice'],'Bob');
+  const names=await p;assert.deepEqual(names,['Alice','Bob']);assert.ok(hasCurrentRoomMediaMembers({...groupRef,owner:'Bob'},'Alice',names));
+  const unverified=verifiedMediaRoomMembers('Nhóm A','Alice',session);const checked=assert.rejects(unverified,/danh sách thành viên/);await until(()=>historyCount(s)===2);s.receive({event:'GET_ROOM_CHAT_MES',data:{name:'Nhóm A',own:'Alice',userList:[{id:1,name:'Bob'}],chatData:[]}});await checked;
+ }finally{disconnectLoginSession();}
+});
+test('Fresh room read explicitly denied by server still blocks owner media',async()=>{
+ const s=await login();try{
+  const session=currentSessionSignal();const p=verifiedMediaRoomMembers('Nhóm A','Alice',session);const checked=assert.rejects(p,/not a member/);
+  await until(()=>historyCount(s)===1);s.receive({event:'GET_ROOM_CHAT_MES',status:'error',mes:'You are not a member'});await checked;
+  await assert.rejects(verifiedMediaRoomMembers('Nhóm A','Alice',session),/từ chối/);assert.equal(historyCount(s),1);
+ }finally{disconnectLoginSession();}
+});
