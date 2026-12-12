@@ -50,7 +50,7 @@ import {userService} from "./services/userService.ts";
 import { parseChatBackup, MAX_CHAT_BACKUP_BYTES } from "./services/chatBackup.ts";
 import { readPreferences, savePreferences, isHidden, type MessagePreferences } from "./services/p4MessageTools.ts";
 import { isUserMessage } from "./services/messageWorkspace.ts";
-import { notifyIncomingMessage } from "./services/desktopNotifications.ts";
+import { addNotice, messageNotice, notices, markNotice, unlockNoticeSound } from "./services/notificationCenter.ts";
 import { PRESENCE_REFRESH_MS } from "./services/chatRefreshPolicy.ts";
 import { logoutCurrentSession } from "./services/logoutService.ts";
 import { setContactOnline, clearOnlineStatuses, expireOnlineStatuses, recordContactIncoming } from "./features/contacts/contactsSlice";
@@ -124,6 +124,9 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const [logoutBusy, setLogoutBusy] = useState(false);
     const [apiLogOpen, setApiLogOpen] = useState(false);
     const [notificationsOpen, setNotificationsOpen] = useState(false);
+    const [noticeRows,setNoticeRows]=useState(()=>notices(currentUserId));
+    useEffect(()=>{const refresh=()=>setNoticeRows(notices(currentUserId));refresh();window.addEventListener('lyra:notices',refresh);window.addEventListener('pointerdown',unlockNoticeSound);return()=>{window.removeEventListener('lyra:notices',refresh);window.removeEventListener('pointerdown',unlockNoticeSound)}},[currentUserId]);
+    const noticeCount=noticeRows.filter(n=>!n.read).length;
     const [archivedIds, setArchivedIds] = useState<string[]>(() => {try {const ids=JSON.parse(localStorage.getItem(`lyra-archive-${currentUserId}`)||'[]');return Array.isArray(ids)?ids.filter((id:unknown)=>typeof id==='string'):[];}catch{return [];}});
     useEffect(()=>{try{localStorage.setItem(`lyra-archive-${currentUserId}`,JSON.stringify(archivedIds));}catch{console.warn('Không thể lưu trữ hội thoại trên thiết bị');}},[archivedIds,currentUserId]);
     const toggleArchive=(id:string)=>setArchivedIds(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]);
@@ -229,10 +232,11 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if (store.getState().messages.messages.some(m=>m.chatId===message.chatId&&m.id===message.id))return;
         const before=store.getState().messages.messages;
         dispatch(addMessage(message));
+        const notice=messageNotice(currentUserId,message,before,true);if(notice)addNotice(currentUserId,notice,!!customRef.current[message.chatId]?.muted);
         if(!isUserMessage(message)||store.getState().messages.messages.some(row=>row.chatId===message.chatId&&row.reconciledLiveId===message.id&&before.some(old=>old.chatId===row.chatId&&old.id===row.id)))return;
         setUnreadLedger(previous => recordIncomingMessage(previous, message, currentUserId,
             selectedForSync.current?.id ?? null, document.visibilityState === 'visible' && document.hasFocus()));
-        if(!customRef.current[message.chatId]?.muted) notifyIncomingMessage(currentUserId, message.senderName ?? message.senderId, `${message.chatId}:${message.id}`);
+
     },[currentUserId,dispatch,session,store]);
 
     // Receive realtime events on the authenticated socket; only known room membership can publish.
@@ -259,13 +263,14 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             createdAt:data.createAt??new Date().toISOString(),orderAt:new Date().toISOString(),type:0,
         };
         if(store.getState().messages.messages.some(m=>m.chatId===chatId&&m.id===incomingMessage.id))return;
+        const notice=messageNotice(currentUserId,incomingMessage,store.getState().messages.messages,false);if(notice)addNotice(currentUserId,notice,!!customRef.current[chatId]?.muted);
         dispatch(addMessage(incomingMessage));
         dispatch(recordContactIncoming({id:chatId,at:Date.now()}));
         if(!isUserMessage(incomingMessage)||store.getState().messages.messages.some(row=>row.chatId===chatId&&row.reconciledLiveId===incomingMessage.id))return;
         if(data.id!==undefined)void peopleChatService.sendMessage(currentUserId,chatId,makeControl("delivered",String(data.id)),store.getState().messages.messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});
         setUnreadLedger(previous=>recordIncomingMessage(previous,incomingMessage,currentUserId,
             selectedForSync.current?.id??null,document.visibilityState==='visible'&&document.hasFocus()));
-        if(!customRef.current[chatId]?.muted) notifyIncomingMessage(currentUserId,data.name,`${chatId}:${incomingMessage.id}`);
+
     }),[currentUserId,dispatch,publishRoomMessage,roomBuffer,store,session]);
 
     // Explicit check allows a user to verify the teacher server's real response.
@@ -467,7 +472,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const filteredChats = useMemo(() => presentedChats.filter(chat =>
         !archivedIds.includes(chat.id) && [chat.name,chat.displayName??chat.name].some(name=>name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [presentedChats, query, archivedIds]);
 
-    const unreadChats = useMemo(() => presentedChats.filter(chat => (chat.unreadCount ?? 0) > 0 || chat.manuallyUnread), [presentedChats]);
+
     const unreadTotal = getTotalUnreadForChats(unreadLedger, chats.map(chat => chat.id));
     const openConversation = (chat: Chat, keepFavorite = false) => {
         setPresenceError(null);
@@ -706,7 +711,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         <main className={`app-shell lyra-workspace ${selectedChat ? "lyra-chat-selected" : ""} ${activeSection === "Tin nhắn" ? "lyra-messages-view" : ""} ${theme === "dark" ? "theme-dark" : ""} ${activeSection === "Danh bạ" ? "contacts-view" : ""} ${activeSection === "Yêu thích" ? "lyra-favorites-view lyra-messages-view" : ""} ${activeSection === "Thư mục" ? "lyra-folders-view" : ""}`}>
             <CallOverlay key={currentUserId} username={currentUserId}/>
             <GroupCallOverlay key={"group-"+currentUserId} username={currentUserId}/>
-            <Sidebar unreadCount={unreadTotal} activeSection={notificationsOpen ? "Thông báo" : activeSection} onSectionChange={(section) => {if(section === "Thông báo"){setNotificationsOpen(true);return;}setNotificationsOpen(false);setSettingsOpen(false);setActiveSection(section); if(section !== "Cài đặt")setSelectedChat(null);}} settingsOpen={settingsOpen}
+            <Sidebar notificationCount={noticeCount} unreadCount={unreadTotal} activeSection={notificationsOpen ? "Thông báo" : activeSection} onSectionChange={(section) => {if(section === "Thông báo"){setNotificationsOpen(true);return;}setNotificationsOpen(false);setSettingsOpen(false);setActiveSection(section); if(section !== "Cài đặt")setSelectedChat(null);}} settingsOpen={settingsOpen}
                      onSettingsToggle={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}} onLogout={handleLogout}/>
 
             {activeSection === "Lưu trữ" ? <section className="lyra-archive-page"><header><h1><i className="bi bi-archive"/> Lưu trữ</h1><p>Quản lý cuộc trò chuyện đã ẩn trên thiết bị này.</p></header><h2>Đã lưu trữ ({presentedChats.filter(c=>archivedIds.includes(c.id)).length})</h2>{presentedChats.filter(c=>archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Bỏ lưu trữ</button></div>)}{!presentedChats.some(c=>archivedIds.includes(c.id))&&<p>Chưa có cuộc trò chuyện lưu trữ.</p>}<h2>Cuộc trò chuyện hiện tại</h2>{presentedChats.filter(c=>!archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Lưu trữ</button></div>)}</section> : activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={setTheme} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
@@ -758,7 +763,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                                                 onOpenApiLog={() => {setApiLogs([...apiLogBuffer.current]);setApiLogOpen(true);}}
                                                 onLeaveRoom={leaveGroupFromDashboard}
                                                 onRenameGroup={renameLocalGroup}
-                                                unreadCount={unreadTotal} onOpenNotifications={() => setNotificationsOpen(true)}
+                                                unreadCount={noticeCount} onOpenNotifications={() => setNotificationsOpen(true)}
                                                 onBack={() => setSelectedChat(null)} onCompose={() => openCompose("people")} onOpenSettings={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}}/>
                                 </>}
                     {groupNotice && activeSection === 'Nhóm' && <div className="lyra-group-notification" role="status">
@@ -776,17 +781,8 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             </>}
             {notificationsOpen && <div className="lyra-modal-backdrop" onMouseDown={event => {if (event.target === event.currentTarget) setNotificationsOpen(false);}}>
                 <section className="lyra-modal lyra-notification-center" role="dialog" aria-modal="true" aria-label="Thông báo tin nhắn chưa đọc">
-                    <header className="lyra-notifications-heading"><div><h2>Thông báo</h2><p>{unreadTotal ? `${unreadTotal} tin nhắn chưa đọc` : unreadChats.length ? 'Có hội thoại được đánh dấu chưa đọc' : 'Bạn đã đọc hết tin nhắn'}</p></div>
-                        <button type="button" aria-label="Đóng thông báo" onClick={() => setNotificationsOpen(false)}><i className="bi bi-x-lg"/></button>
-                    </header>
-                    <div className="lyra-notifications-list">
-                        {unreadChats.length ? unreadChats.map(chat => <button type="button" className="lyra-notification-item" key={chat.id} onClick={() => openConversation(chat)}>
-                            <span className="lyra-notification-avatar">{chat.avatar}</span>
-                            <span className="lyra-notification-copy"><strong>{chat.displayName??chat.name}</strong><small>{chat.lastMessage || 'Có tin nhắn mới'}</small></span>
-                            <span className="lyra-notification-count">{chat.unreadCount || "•"}</span>
-                        </button>) : <div className="lyra-notifications-empty"><i className="bi bi-bell-check"/><p>Hiện chưa có tin nhắn chưa đọc.</p></div>}
-                    </div>
-                    <p className="lyra-notifications-note">Chỉ đánh dấu đã đọc khi bạn mở hội thoại trong cửa sổ đang hoạt động. Thông báo này được tính từ dữ liệu tin nhắn đã nhận trên thiết bị.</p>
+                    <header className="lyra-notifications-heading"><div><h2>Thông báo</h2><p>{noticeCount} thông báo chưa đọc</p></div><button onClick={()=>markNotice(currentUserId)}>Đọc tất cả</button><button aria-label="Đóng" onClick={()=>setNotificationsOpen(false)}>×</button></header>
+                    <div className="lyra-notifications-list">{noticeRows.map(n=><div className="lyra-notification-item" key={n.id}><button type="button" style={{flex:1,textAlign:'left',background:'transparent',border:0,color:'inherit'}} onClick={()=>{markNotice(currentUserId,n.id);const c=presentedChats.find(x=>x.id===n.chatId);if(c)openConversation(c);}}><strong>{n.title}</strong><small style={{display:'block'}}>{new Date(n.at).toLocaleString('vi-VN')}</small></button>{!n.read&&<button aria-label="Đánh dấu đã đọc" onClick={()=>markNotice(currentUserId,n.id)}>✓</button>}</div>)}{!noticeRows.length&&<p>Chưa có thông báo.</p>}</div>
                 </section>
             </div>}
             {composeOpen && <div className="lyra-modal-backdrop" onMouseDown={(e) => {if (e.target === e.currentTarget && !composeBusy) setComposeOpen(false);}}>

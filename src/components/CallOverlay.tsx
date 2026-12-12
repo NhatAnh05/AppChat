@@ -1,3 +1,4 @@
+import {addNotice} from "../services/notificationCenter";
 import {saveCall} from '../services/callHistory';
 import {sendCallPacket,subscribeCallPackets} from '../services/callTransport';
 import {websocketService} from '../services/websocket';
@@ -107,7 +108,7 @@ export default function CallOverlay({username}:{username:string}) {
     if(msg.type==='error'){if(active.status!=='idle')fail(msg.message||'Không thể thiết lập cuộc gọi.');else update({...idle,error:msg.message});return;}
     if(msg.type==='incoming' && msg.callId && msg.from && msg.mode){
       if(active.status!=='idle'||!claimCall('personal')){signal({type:'reject',callId:msg.callId,to:msg.from});return;}
-      update({status:'incoming',callId:msg.callId,peer:msg.from,mode:msg.mode});ringingTimeout.current=setTimeout(()=>{if(current.current.callId===msg.callId&&current.current.status==='incoming'){end(false);update({...idle,error:'Cuộc gọi nhỡ từ '+msg.from});}},45000);return;
+      addNotice(username,{id:'call:'+msg.callId,kind:'call',title:`Cuộc gọi đến từ ${msg.from}`,chatId:msg.from});update({status:'incoming',callId:msg.callId,peer:msg.from,mode:msg.mode});ringingTimeout.current=setTimeout(()=>{if(current.current.callId===msg.callId&&current.current.status==='incoming'){end(false);update({...idle,error:'Cuộc gọi nhỡ từ '+msg.from});}},45000);return;
     }
     if(msg.type==='ringing' && active.status==='ringing' && msg.callId){
       update({...active,callId:msg.callId});
