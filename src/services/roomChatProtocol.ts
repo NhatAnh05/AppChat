@@ -49,8 +49,8 @@ function parseMembers(value:unknown):CreatedRoomMember[]|null {
     const id=typeof member.id==='number'?member.id:typeof member.id==='string'&&/^\d+$/.test(member.id)?Number(member.id):NaN;
     if(!Number.isSafeInteger(id))return null;
     const name=member.name.trim();
-    const existing=members.find(m=>m.id===id||m.name.toLowerCase()===name.toLowerCase());
-    if(existing){if(existing.id!==id||existing.name.toLowerCase()!==name.toLowerCase())return null;continue;}
+    if(members.some(m=>m.id===id&&m.name.toLowerCase()!==name.toLowerCase()))return null;
+    if(members.some(m=>m.name.toLowerCase()===name.toLowerCase()))continue;
     members.push({id,name});}
   return members;
 }
@@ -139,7 +139,7 @@ export function parseRoomHistoryResponse(input:unknown, name:string):
   // Live API uses GET_ROOM_CHAT_MES with chatData/userList; retain the Excel alias.
   const frame=parseFrame(input,ROOM_HISTORY_EVENT) ?? parseFrame(input,CHAT_HISTORY_EVENT);
   if(!frame)return null;
-  if(frame.status==='error')return {status:'error',message:typeof frame.mes==='string'?frame.mes:'Không tải được lịch sử nhóm.',diagnostic:'room-history-rejected'};
+  if(frame.status==='error')return {status:'error',message:typeof frame.mes==='string'?frame.mes:typeof record(frame.data)?.mes==='string'?String(record(frame.data)?.mes):'Không tải được lịch sử nhóm.',diagnostic:'room-history-rejected'};
   if(frame.status!==undefined&&frame.status!=='success')return {status:'error',message:'Máy chủ chưa xác nhận lịch sử nhóm.',diagnostic:'room-history-rejected'};
   const data=roomHistoryPayload(frame.data);
   if(!data)return {status:'error',message:'Lịch sử nhóm: data không hợp lệ hoặc mâu thuẫn.',diagnostic:'room-history-data'};

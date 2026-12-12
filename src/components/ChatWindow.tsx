@@ -1,3 +1,5 @@
+import { roomAccessDenied, roomAccessUnverified } from '../services/roomAccessState.ts';
+import { verifiedGroupRole, verifiedGroupNames } from '../services/groupMembershipEvents.ts';
 import { clientId } from "../utils/clientId.ts";
 import {parseChatTime} from '../utils/chatTime';
 import {afterClear} from '../services/chatCustomization';
@@ -21,11 +23,11 @@ import type { Chat } from '../types/chat'
 import type { ReplyReference } from '../services/messageInteractions'
 import { eligibleInviteFriends, makeRoomInviteCode, makeRoomInviteLink, makeRoomInviteMessage } from '../services/groupInvitation.ts';
 import { peopleChatService, UnconfirmedSendError } from '../services/peopleChatService.ts';
-import { groupOwnership, readableGroupError } from '../services/groupManagement.ts'
+import { readableGroupError } from '../services/groupManagement.ts'
 import { isHistoryUnsupported } from '../services/chatHistoryTransport.ts'
 import { collectLoadedMedia, humanText, isUserMessage, normalizeSearch } from '../services/messageWorkspace.ts'
 import { historyDisplayMessages, hasLinkedServerHistory } from '../services/chatHistoryReconciliation.ts';
-import { confirmedRoomMemberNames, displayRoomRoster, observedRoomSenders } from '../services/roomRoster.ts';
+import { displayRoomRoster, observedRoomSenders } from '../services/roomRoster.ts';
 import { HISTORY_REFRESH_MS } from '../services/chatRefreshPolicy.ts'
 
 type ChatWindowProps = {
@@ -42,6 +44,8 @@ type ChatWindowProps = {
     onMessagePreferences: (next:MessagePreferences)=>void
     onMessageSent?: () => void
     onLeaveRoom?: (name:string) => Promise<void>
+    canDisband?:boolean
+    onDisbandRoom?:(name:string)=>Promise<void>
     onRenameGroup?: (room:string,name:string)=>void
     onCheckPresence?: (username: string) => Promise<boolean | undefined>
     presenceError?: string | null
@@ -54,7 +58,7 @@ type ChatWindowProps = {
     onOpenSettings?: () => void
 }
 
-export default function ChatWindow({customization,onCustomize,onDelete,onUnread,favoriteMode=false,isFavorite=false,onToggleFavorite,chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings, onBack}: ChatWindowProps) {
+export default function ChatWindow({customization,onCustomize,onDelete,onUnread,favoriteMode=false,isFavorite=false,onToggleFavorite,chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, canDisband=false,onDisbandRoom,onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings, onBack}: ChatWindowProps) {
     const [nicknameDraft,setNicknameDraft]=useState(customization?.nickname??'');
     const customizationPanel=<div className="chat-custom-panel"><label>Biệt danh<input maxLength={60} value={nicknameDraft} placeholder="Tên hiển thị" onChange={e=>setNicknameDraft(e.target.value)}/></label><button onClick={()=>onCustomize?.({nickname:nicknameDraft.trim()})}>Lưu biệt danh</button><label>Chủ đề<select value={customization?.theme??'default'} onChange={e=>onCustomize?.({theme:e.target.value as ChatTheme})}>{Object.entries({default:'Mặc định',blue:'Xanh dương',rose:'Hồng',violet:'Tím',amber:'Vàng'}).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Emoji mặc định<select value={customization?.emoji??'👍'} onChange={e=>onCustomize?.({emoji:e.target.value})}>{quickEmojis.map(e=><option key={e}>{e}</option>)}</select></label></div>;
     const dispatch = useDispatch<AppDispatch>()
@@ -94,12 +98,12 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
     const membersError=history?.roomMembersError;
     const roomOwner=history?.roomOwner;
     const reportedOwner=history?.roomReportedOwner;
-    const ownership=groupOwnership(currentUserId,history);
+    const ownership=chatName&&(roomAccessDenied(chatName)||roomAccessUnverified(chatName))?'unknown':verifiedGroupRole(history,currentUserId);
     const allMessages=useSelector((state:RootState)=>state.messages.messages);
     const knownGroup=useSelector((state:RootState)=>state.contacts.groups.some(g=>g.id.trim().toLowerCase()===chatName?.trim().toLowerCase()));
     const displayMembers=chatKind==='group'?displayRoomRoster(members,currentUserId,false,roomOwner??reportedOwner):[];
-    const completeRoster=membersKnown && !membersLoading && !membersError && displayMembers.every(m=>m.source==='roster');
-    const selfVerified=confirmedRoomMemberNames(members,roomOwner??reportedOwner,history?.roomServerConfirmed===true).some(name=>name.toLowerCase()===currentUserId.trim().toLowerCase())&&!history?.error&&!membersLoading;
+    const completeRoster=membersKnown && !membersLoading && !membersError && history?.roomServerConfirmed===true && !history.error;
+    const selfVerified=!!chatName&&!roomAccessDenied(chatName)&&!roomAccessUnverified(chatName)&&verifiedGroupNames(history).some(name=>name.toLowerCase()===currentUserId.trim().toLowerCase());
     const rosterLabel=completeRoster?`${displayMembers.length} thành viên`:displayMembers.length?`${displayMembers.length} thành viên đã biết${membersError||membersLoading?' · chưa cập nhật':''}`:membersKnown?'Chưa xác định số thành viên':'Nhóm trò chuyện';
     const observed=chatId&&chatKind==='group'?observedRoomSenders(allMessages,chatId,currentUserId,members).filter(name=>!displayMembers.some(member=>member.name.toLowerCase()===name.toLowerCase())):[];
 
@@ -198,6 +202,12 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
         }
     };
 
+    const handleDisband=async()=>{
+        if(!chat||chat.kind!=='group'||ownership!=='owner'||!canDisband||!onDisbandRoom||leaveBusy||!isCurrentSession(session))return;
+        if(!window.confirm(`Giải tán nhóm “${chat.name}” cho tất cả thành viên? Hành động này không thể hoàn tác.`))return;
+        setLeaveBusy(true);setRoomError('');
+        try{await onDisbandRoom(chat.name);setDetailOpen(false);}catch(error){setRoomError(readableGroupError(error));}finally{setLeaveBusy(false);}
+    };
     if (!chat) {
         return (<main className="chat-window chat-window-empty">
                 <div className="empty-chat-topbar">
@@ -236,8 +246,8 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                     {chat.kind === 'people' && presenceError && <small role="status" title={presenceError} style={{color:'#b45309',fontSize:'11px'}}>Không kiểm tra được: {presenceError}</small>}
                 </div>
                 <div className="chat-header-actions">
-                    {<><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => chat.kind==='group'?requestGroupCall(chat.name,"voice",displayMembers.map(m=>m.name)):requestCall(chat.id,"voice")}><i className="bi bi-telephone" /></button>
-                    <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" onClick={() => chat.kind==='group'?requestGroupCall(chat.name,"video",displayMembers.map(m=>m.name)):requestCall(chat.id,"video")}><i className="bi bi-camera-video" /></button>
+                    {<><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" disabled={chat.kind==='group'&&!selfVerified} onClick={() => chat.kind==='group'?requestGroupCall(chat.name,"voice",displayMembers.map(m=>m.name)):requestCall(chat.id,"voice")}><i className="bi bi-telephone" /></button>
+                    <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" disabled={chat.kind==='group'&&!selfVerified} onClick={() => chat.kind==='group'?requestGroupCall(chat.name,"video",displayMembers.map(m=>m.name)):requestCall(chat.id,"video")}><i className="bi bi-camera-video" /></button>
                     </>}
                     <button type="button" className="chat-tools-trigger" title="Tìm kiếm và công cụ tin nhắn" aria-label="Tìm kiếm và công cụ tin nhắn" aria-expanded={toolsOpen} onClick={() => setToolsOpen(old => !old)}><i className="bi bi-search" /></button>
                     <button type="button" className="chat-circle-btn" title="Thông tin" aria-label="Thông tin" onClick={() => { void openDetails(); }}><i className="bi bi-info-circle" /></button>
@@ -341,7 +351,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                         </div>
                         <GroupRoleOverview owner={roomOwner} reportedOwner={reportedOwner} ownership={ownership} loading={membersLoading} onRefresh={()=>{void openDetails();}}/>
                         {roomError && roomError!==history?.error && <p role="alert" className="login-error">{roomError}</p>}
-                        {ownership==='owner' ? <p className="lyra-small-note">Trưởng nhóm phải chuyển quyền trước khi rời. Máy chủ chưa hỗ trợ chuyển quyền.</p> : ownership==='unknown' ? <p className="lyra-small-note">Cần xác minh trưởng nhóm trước khi rời.</p> : !leaveConfirm ? (
+                        {ownership==='owner' ? <><button type="button" className="lyra-group-leave-trigger" disabled={!canDisband||leaveBusy} onClick={()=>void handleDisband()}><i className="bi bi-trash3"/> {leaveBusy?'Đang giải tán…':'Giải tán nhóm'}</button>{!canDisband&&<p className="lyra-small-note">Máy chủ chưa cung cấp API giải tán nhóm.</p>}</> : ownership==='unknown' ? <p className="lyra-small-note">Cần xác minh trưởng nhóm trước khi rời.</p> : !leaveConfirm ? (
                             <button type="button" className="lyra-group-leave-trigger" disabled={inviteBusy || !onLeaveRoom} onClick={() => { setRoomError(''); setLeaveConfirm(true); }}>
                                 <i className="bi bi-box-arrow-right" /> Rời nhóm
                             </button>
@@ -364,7 +374,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                 </section>
             </div>}
             {favoriteMode && <div className="favorite-tabs"><button className={favoriteView==='all'?'active':''} onClick={()=>setFavoriteView('all')}><i className="bi bi-chat-dots"/> Cuộc trò chuyện</button>{chat.kind==='group'&&<button onClick={()=>{setGroupTab('members');void openDetails();}}><i className="bi bi-people"/> Thành viên</button>}<button className={favoriteView==='media'?'active':''} onClick={()=>setFavoriteView('media')}><i className="bi bi-paperclip"/> Tệp tin</button></div>}
-            <MessageList
+            {(chat.kind!=='group'||selfVerified)?<MessageList
                 key={`history:${currentUserId}:${chat.id}`}
                 chatId={chat.id}
                 currentUserId={currentUserId}
@@ -378,7 +388,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                 requestedViewSequence={detailView.sequence}
                 toolsOpen={toolsOpen}
                 onCloseTools={() => setToolsOpen(false)}
-            />
+            />:<div className="lyra-groups-empty" role="status"><strong>Đang xác minh quyền truy cập nhóm</strong><p>Lịch sử chỉ hiển thị khi máy chủ xác nhận bạn là thành viên.</p><button type="button" disabled={membersLoading} onClick={()=>void dispatch(fetchRoomChatHistory({username:chat.name,chatId:chat.id,page:1,force:true}))}>Làm mới quyền thành viên</button></div>}
 
             <MessageInput
                 key={`composer:${currentUserId}:${chat.id}`}
@@ -386,6 +396,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                 currentUserId={currentUserId}
                 quickEmoji={customization?.emoji??"👍"}
                 isGroup={chat.kind === 'group'}
+                groupAccessVerified={chat.kind!=='group'||selfVerified}
                 replyTo={replyTo}
                 mentionRequest={mentionRequest}
                 onCancelReply={() => setReplyTo(null)}

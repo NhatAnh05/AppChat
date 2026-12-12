@@ -1,4 +1,4 @@
-import { IncompleteRoomSuccess, isSparseRoomSuccess, verifyRoomMembership } from './roomMembershipRecovery.ts';
+import { IncompleteRoomSuccess, isSparseRoomSuccess, verifyRoomMembership, recordRoomMutationAck } from './roomMembershipRecovery.ts';
 import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 import { ensureCorrelatedConnection, enqueueAuthenticatedRequest, quarantineResponse } from './requestCorrelation.ts';
 import { normalizeRoomName, parseCreateRoomResponse, type CreatedRoom } from './createRoomProtocol.ts';
@@ -60,7 +60,7 @@ async function sendCreateRoom(name: string, options: CreateRoomOptions): Promise
         // frame is ambiguous (the room may already exist), so do not reuse this
         // socket for another room-membership mutation.
         if(frame.status==='success' && isSparseRoomSuccess(frame.data,name)){
-          quarantineIfSent();finish(new IncompleteRoomSuccess(result.message));return;
+          recordRoomMutationAck(name,session);quarantineIfSent();finish(new IncompleteRoomSuccess(result.message));return;
         }
         if (frame.status !== 'error') quarantineIfSent();
         finish(new Error(result.message));
@@ -68,7 +68,7 @@ async function sendCreateRoom(name: string, options: CreateRoomOptions): Promise
       }
       // No request ID: ignore an unrelated room success (e.g. delayed broadcast).
       if (result.room.name.toLocaleLowerCase() !== name.toLocaleLowerCase()) return;
-      finish(undefined, result.room);
+      recordRoomMutationAck(result.room.name,session);finish(undefined, result.room);
     });
     const offStatus = websocketService.onStatus(status => {
       if (status === 'DISCONNECTED' || status === 'ERROR') {

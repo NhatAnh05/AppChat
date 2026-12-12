@@ -3,6 +3,7 @@ import { confirmRoomAccess, roomAccessDenied, roomAccessVersion } from './roomAc
 import { assertCurrentSession } from './sessionScope.ts';
 import { confirmedRoomMemberNames } from './roomRoster.ts';
 import type { CreatedRoom } from './createRoomProtocol.ts';
+import { rememberRoomHint } from './personalDirectory.ts';
 
 /** An explicit success may omit the snapshot on some deployments. Never
  * manufacture roster/history or retry a mutation; read membership separately. */
@@ -33,26 +34,51 @@ export async function verifyRoomMembership(name:string,session:AbortSignal,signa
   assertCurrentSession(session);
   if(signal?.aborted || getAuthenticatedUsername()!==user)throw new Error('Phiên đăng nhập đã thay đổi.');
   const members=confirmedRoomMemberNames(result.room.user,result.room.reportedOwner,result.serverConfirmed);
-  if(!result.serverConfirmed || !result.room.user || !members.some(member=>member.toLowerCase()===user.trim().toLowerCase()) || roomAccessVersion(name)!==version) {
+  if(!result.serverConfirmed || !members.some(member=>member.toLowerCase()===user.trim().toLowerCase()) || roomAccessVersion(name)!==version) {
     // An incomplete roster is not an explicit server denial. Do not remove the
     // room or erase its loaded history just because one account is omitted.
     throw new RoomMembershipUnverifiedError('Máy chủ chưa xác nhận bạn là thành viên trong danh sách thành viên nhóm hoặc chủ phòng. Không thể báo tham gia thành công.');
   }
   confirmRoomAccess(result.room.name,session);
-  return {name:result.room.name,user:result.room.user,chatMess:result.room.chatMess,membershipVerifiedByHistory:true,owner:result.room.owner??result.room.reportedOwner};
+  return {name:result.room.name,user:result.room.user??[],chatMess:result.room.chatMess,membershipVerifiedByHistory:true,owner:result.room.owner??result.room.reportedOwner,membersError:result.membersError};
 }
 
 /** Used by the actual compose UI. A full mutation ACK is still not permission
  * to send until a fresh roster/owner read verifies the authenticated account. */
-export async function performVerifiedRoomMembership(mode:'group'|'join',name:string,session:AbortSignal,listedName?:string):Promise<CreatedRoom> {
+const pendingMembership = new Map<string,{session:AbortSignal;promise:Promise<CreatedRoom>}>();
+const recentAck = new Map<string,{session:AbortSignal;at:number}>();
+export function recordRoomMutationAck(name:string,session:AbortSignal):void{
   assertCurrentSession(session);
-  if(mode==='join' && listedName && !roomAccessDenied(listedName)){
-    try{return await verifyRoomMembership(listedName,session);}
-    catch(error){if(!roomAccessDenied(listedName)&&!(error instanceof RoomMembershipUnverifiedError))throw error;}
-  }
+  recentAck.set(name.trim().toLowerCase(),{session,at:Date.now()});
+  const user=getAuthenticatedUsername();if(user)rememberRoomHint(user,name,true);
+}
+export function performVerifiedRoomMembership(mode:'group'|'join',name:string,session:AbortSignal,listedName?:string):Promise<CreatedRoom> {
   assertCurrentSession(session);
-  const ack=mode==='group' ? await (await import('./createRoomService.ts')).createRoom(name)
-    : await (await import('./roomChatService.ts')).joinRoom(listedName??name);
-  assertCurrentSession(session);
-  return ack.membershipVerifiedByHistory?ack:verifyRoomMembership(ack.name,session);
+  const target=listedName??name;
+  const key=target.trim().toLowerCase();
+  const pending=pendingMembership.get(key);
+  if(pending?.session===session)return pending.promise;
+  const task=(async()=>{
+    if(mode==='join'){
+      try{return {...await verifyRoomMembership(target,session),alreadyMember:true};}
+      catch(error){
+        // If the roster is incomplete, membership is unknown, not a negative authorization.
+        // Never repeat a recently acknowledged mutation or one for a known room on that basis.
+        const ack=recentAck.get(key);
+        if(ack?.session===session&&Date.now()-ack.at<60_000)throw new RoomMembershipUnverifiedError('Yêu cầu tham gia đã được gửi. Hãy làm mới danh sách nhóm; không gửi JOIN_ROOM lần nữa ngay lúc này.');
+        if(!roomAccessDenied(target)&&!(error instanceof RoomMembershipUnverifiedError && !listedName))throw error;
+      }
+    }
+    assertCurrentSession(session);
+    const ack=mode==='group' ? await (await import('./createRoomService.ts')).createRoom(name)
+      : await (await import('./roomChatService.ts')).joinRoom(target);
+    recordRoomMutationAck(ack.name,session);
+    assertCurrentSession(session);
+    if(ack.membershipVerifiedByHistory)return ack;
+    // A fresh read still wins over an ACK. Retry reads only, never the mutation.
+    return verifyRoomMembership(ack.name,session);
+  })();
+  pendingMembership.set(key,{session,promise:task});
+  void task.finally(()=>{if(pendingMembership.get(key)?.promise===task)pendingMembership.delete(key);}).catch(()=>{});
+  return task;
 }

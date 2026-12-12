@@ -35,7 +35,7 @@ export function displayRoomRoster(members:readonly CreatedRoomMember[], currentU
 export function confirmedRoomMemberNames(members:readonly CreatedRoomMember[]|undefined, reportedOwner:string|undefined, serverConfirmed:boolean):string[] {
   if(!serverConfirmed)return [];
   const names=new Map<string,string>();
-  for(const member of members??[])if(member.name.trim())names.set(member.name.trim().toLowerCase(),member.name.trim());
+  for(const member of members??[])if(member.name.trim()&&!names.has(member.name.trim().toLowerCase()))names.set(member.name.trim().toLowerCase(),member.name.trim());
   if(reportedOwner?.trim()&&!names.has(reportedOwner.trim().toLowerCase()))names.set(reportedOwner.trim().toLowerCase(),reportedOwner.trim());
   return [...names.values()];
 }

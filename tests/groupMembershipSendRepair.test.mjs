@@ -80,7 +80,7 @@ const settle=async()=>{for(let i=0;i<4;i++)await tick()};
 test('Full JOIN success is not enough: real history denies access, no success notification or send',async()=>{
  const s=await login();try{
   const p=performVerifiedRoomMembership('join','Team',currentSessionSignal());const rejected=assert.rejects(p,/not in room/);
-  await settle();assert.equal(s.sent.at(-1).event,'JOIN_ROOM');s.receive({event:'JOIN_ROOM',status:'success',data:{name:'Team',user:live.userList,chatMess:[]}});
+  await settle();assert.equal(s.sent.at(-1).event,'GET_ROOM_CHAT_MES');s.receive({event:'GET_ROOM_CHAT_MES',status:'error',mes:'You not in room'});await settle();assert.equal(s.sent.at(-1).event,'JOIN_ROOM');s.receive({event:'JOIN_ROOM',status:'success',data:{name:'Team',user:live.userList,chatMess:[]}});
   await settle();assert.equal(s.sent.at(-1).event,'GET_ROOM_CHAT_MES');s.receive({event:'GET_ROOM_CHAT_MES',status:'error',data:{mes:'You not in room'}});await rejected;
   assert.equal(roomAccessDenied('Team'),true);await assert.rejects(sendRoomMessage('Team','hello'),/chưa là thành viên/);assert.equal(s.sent.filter(f=>f.event==='SEND_CHAT').length,0);
  }finally{disconnectLoginSession()}
@@ -115,6 +115,7 @@ test('List names are canonical when restoring history; unknown message types can
 test('A successful read without the authenticated user cannot verify the join',async()=>{
  const s=await login();try{
   const p=performVerifiedRoomMembership('join','Team',currentSessionSignal());const checked=assert.rejects(p,/chưa xác nhận/);await settle();
+  s.receive(history('Team',[{id:2,name:'bob'}]));await settle();assert.equal(s.sent.at(-1).event,'JOIN_ROOM');
   s.receive({event:'JOIN_ROOM',status:'success',data:{name:'Team',user:live.userList,chatMess:[]}});await settle();s.receive(history('Team',[{id:2,name:'bob'}]));await checked;assert.equal(roomAccessDenied('Team'),false);
  }finally{disconnectLoginSession()}
 });
@@ -128,6 +129,7 @@ test('Full CREATE success must verify the fresh server roster before opening a r
 test('Status-less roster cannot verify a successful JOIN',async()=>{
  const s=await login();try{
   const p=performVerifiedRoomMembership('join','Team',currentSessionSignal());const checked=assert.rejects(p,/chưa xác nhận/);await settle();
+  s.receive(history('Team',[{id:2,name:'bob'}]));await settle();assert.equal(s.sent.at(-1).event,'JOIN_ROOM');
   s.receive({event:'JOIN_ROOM',status:'success',data:{name:'Team',user:live.userList,chatMess:[]}});await settle();const frame=history('Team');delete frame.status;s.receive(frame);await checked;
  }finally{disconnectLoginSession()}
 });
@@ -138,5 +140,27 @@ test('CREATE_ROOM verifies owner in own even when userList contains only other u
   s.receive({event:'CREATE_ROOM',status:'success',data:{name:'NewRoom',user:[],chatMess:[]}});await settle();
   const frame=history('NewRoom',[{id:2,name:'Bob'}]);frame.data.own='Alice';s.receive(frame);
   const result=await p;assert.equal(result.owner,'Alice');assert.equal(result.membershipVerifiedByHistory,true);assert.deepEqual(result.user,[{id:2,name:'Bob'}]);assert.equal(roomAccessDenied('NewRoom'),false);
+ }finally{disconnectLoginSession();}
+});
+
+test('Repeated join on existing old room uses one roster read and no JOIN_ROOM mutation, even when own is the only membership evidence',async()=>{
+ const s=await login();try{
+  const session=currentSessionSignal();
+  const a=performVerifiedRoomMembership('join','Legacy',session);
+  const b=performVerifiedRoomMembership('join','legacy',session);
+  assert.equal(a,b);await settle();assert.equal(s.sent.at(-1).event,'GET_ROOM_CHAT_MES');
+  s.receive({event:'GET_ROOM_CHAT_MES',status:'success',data:{name:'Legacy',own:'Alice',chatData:[]}});
+  const result=await a;assert.equal(result.owner,'Alice');assert.equal(result.alreadyMember,true);assert.deepEqual(result.user,[]);assert.equal(s.sent.filter(f=>f.event==='JOIN_ROOM').length,0);
+ }finally{disconnectLoginSession();}
+});
+test('Repeated membership mutation after contradictory ACK is blocked rather than joining twice',async()=>{
+ const s=await login();try{
+  const session=currentSessionSignal();const p=performVerifiedRoomMembership('join','Legacy',session);const rejected=assert.rejects(p,/not in room/);await settle();
+  s.receive({event:'GET_ROOM_CHAT_MES',status:'error',mes:'You not in room'});await settle();
+  s.receive({event:'JOIN_ROOM',status:'success',data:{name:'Legacy',user:[{id:1,name:'alice'}],chatMess:[]}});await settle();
+  s.receive({event:'GET_ROOM_CHAT_MES',status:'error',mes:'You not in room'});await rejected;
+  const second=performVerifiedRoomMembership('join','Legacy',session);const blocked=assert.rejects(second,/không gửi JOIN_ROOM lần nữa/);await settle();
+  s.receive({event:'GET_ROOM_CHAT_MES',status:'error',mes:'You not in room'});await blocked;
+  assert.equal(s.sent.filter(f=>f.event==='JOIN_ROOM').length,1);
  }finally{disconnectLoginSession();}
 });

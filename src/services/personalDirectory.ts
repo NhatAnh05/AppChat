@@ -23,3 +23,7 @@ export function directoryCandidates(items:readonly UserListItem[],known:readonly
   for(const row of [...items,...known]){if(!key(row.name)||(row.type===0&&key(row.name)===key(user)))continue;const id=`${row.type}:${key(row.name)}`;if(!seen.has(id))seen.set(id,row);}
   return [...seen.values()];
 }
+
+const roomHintKey=(user:string)=>`lyra-room-candidates-v1:${key(user)}`;
+export function readRoomHints(user:string):string[]{try{const rows:unknown=JSON.parse(localStorage.getItem(roomHintKey(user))??'[]');return Array.isArray(rows)?[...new Map(rows.filter((x):x is string=>typeof x==='string'&&!!key(x)).map(x=>[key(x),x.trim()])).values()]:[];}catch{return [];}}
+export function rememberRoomHint(user:string,name:string,joined:boolean):void{try{const names=readRoomHints(user).filter(n=>key(n)!==key(name));if(joined)names.push(name);localStorage.setItem(roomHintKey(user),JSON.stringify(names));}catch{/* storage unavailable */}}

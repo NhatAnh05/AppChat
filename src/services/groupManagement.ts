@@ -75,7 +75,7 @@ export function groupOwnership(currentUser:string, history?: {roomOwner?:string;
 }
 export function assertGroupCanLeave(currentUser:string, owner?:string):void {
   const role=groupOwnership(currentUser,{roomReportedOwner:owner,loading:false,error:null});
-  if(role==='owner') throw new Error('Bạn là trưởng nhóm. Hãy chuyển quyền trưởng nhóm trước khi rời.');
+  if(role==='owner') throw new Error('Bạn là trưởng nhóm. Chỉ có thể giải tán nhóm khi máy chủ hỗ trợ.');
   if(role==='unknown') throw new Error('Chưa xác minh được trưởng nhóm từ máy chủ. Không thể rời nhóm lúc này.');
 }
 

@@ -2360,3 +2360,7 @@ body { letter-spacing: 0; }
 /* Keep the unread count visible even when the row's context menu is hovered. */
 .lyra-workspace .p4-chat-row:has(.unread-badge) .chat-item .unread-badge {align-self:flex-end; margin-bottom:0; flex-shrink:0;}
 .lyra-workspace .p4-chat-row:has(.unread-badge) .chat-local-menu {top:5px;transform:none;}
+
+/* Shared role filter in group management (three equal-width tabs). */
+.lyra-workspace .lyra-group-dashboard .chat-filters { grid-template-columns: repeat(3,minmax(0,1fr)); margin: 12px 0; max-width: 620px; }
+.lyra-workspace .lyra-group-dashboard .chat-filters button { white-space: normal; height: auto; min-height: 38px; padding: 8px; }

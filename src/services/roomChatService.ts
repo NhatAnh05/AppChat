@@ -1,6 +1,8 @@
+import { groupDisbandEvent, parseDisbandAck } from './groupDisbandProtocol.ts';
+import { clientId } from '../utils/clientId.ts';
 import { confirmedRoomMemberNames } from './roomRoster.ts';
-import { canonicalRoomName, confirmRoomAccess, rejectRoomAccess, roomAccessDenied } from './roomAccessState.ts';
-import { IncompleteRoomSuccess, isSparseRoomSuccess, verifyRoomMembership } from './roomMembershipRecovery.ts';
+import { canonicalRoomName, confirmRoomAccess, rejectRoomAccess, roomAccessDenied, roomAccessUnverified, markRoomAccessUnverified } from './roomAccessState.ts';
+import { IncompleteRoomSuccess, isSparseRoomSuccess, verifyRoomMembership, recordRoomMutationAck } from './roomMembershipRecovery.ts';
 import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 /** Group-related authenticated WebSocket operations. No success is invented on timeout. */
 import { getAuthenticatedUsername } from './loginService.ts';
@@ -67,13 +69,14 @@ export async function joinRoom(rawName:string,options:Options={}):Promise<RoomDe
     const result=parseJoinRoomResponse(frame);if(!result)return null;
     if(result.status==='error'){
       if(frame.status==='success'&&isSparseRoomSuccess(frame.data,name)){
-        quarantineResponse(websocketService.getSocket(),'room-membership');
+        recordRoomMutationAck(name,session);quarantineResponse(websocketService.getSocket(),'room-membership');
         throw new IncompleteRoomSuccess(result.message);
       }
       if(frame.status==='error'&&/already (?:in|joined|a member)|already.*member|đã (?:tham gia|là thành viên)/i.test(result.message))throw new IncompleteRoomSuccess(result.message);
       throw new Error(result.message);
     }
-    return sameRoomName(result.room.name,name)?result.room:null;
+    if(!sameRoomName(result.room.name,name))return null;
+    recordRoomMutationAck(result.room.name,session);return result.room;
   },options)).catch(error=>{
     if(error instanceof IncompleteRoomSuccess)return verifyRoomMembership(name,session,options.signal);
     throw error;
@@ -118,7 +121,11 @@ export async function getRoomHistory(rawName:string,page=1,options:Options={}):P
       if(result.rowsShape) websocketService.diagnostic('GET_ROOM_CHAT_MES',result.rowsShape);
       throw new RoomHistoryReadError(result);}
     const user=getAuthenticatedUsername();
-    if(frame.status==='success' && user && !roomAccessDenied(name) && confirmedRoomMemberNames(result.room.user,result.room.reportedOwner,true).some(member=>member.toLowerCase()===user.trim().toLowerCase()))confirmRoomAccess(result.room.name,session);
+    if(frame.status==='success' && user){
+      const verified=confirmedRoomMemberNames(result.room.user,result.room.reportedOwner,true).some(member=>member.toLowerCase()===user.trim().toLowerCase());
+      if(verified&&!roomAccessDenied(name))confirmRoomAccess(result.room.name,session);
+      else if(!verified)markRoomAccessUnverified(name,session);
+    }
     websocketService.diagnostic('GET_ROOM_CHAT_MES',result.membersError?'room-history-members':'room-history-ok');
     return {room:result.room,messages:result.messages,membersError:result.membersError,serverConfirmed:frame.status==='success'};
   } finally {
@@ -130,7 +137,7 @@ export async function sendRoomMessage(rawName:string,content:string,options:Opti
   const name=canonicalRoomName(normalizeRoomName(rawName));
   const payload=makeRoomMessageRequest(name,content).data.data;
   const session=currentSessionSignal();
-  return enqueueChatSend(()=>{assertCurrentSession(session);if(roomAccessDenied(name))throw new Error('Máy chủ xác nhận bạn chưa là thành viên. Hãy tham gia nhóm lại.');return request('SEND_CHAT',payload,frame=>{
+  return enqueueChatSend(()=>{assertCurrentSession(session);if(roomAccessDenied(name))throw new Error('Máy chủ xác nhận bạn chưa là thành viên. Hãy tham gia nhóm lại.');if(roomAccessUnverified(name))throw new Error('Chưa xác minh quyền thành viên nhóm. Hãy làm mới thông tin nhóm.');return request('SEND_CHAT',payload,frame=>{
     if(frame.status==='error') {
       const outer=frame.data as {type?:unknown;to?:unknown;name?:unknown;data?:{type?:unknown;to?:unknown;name?:unknown}}|null;
       const row=outer?.data??outer;
@@ -152,4 +159,21 @@ export async function sendRoomMessage(rawName:string,content:string,options:Opti
     websocketService.diagnostic('SEND_CHAT','ack-matched');
     return {...result.message, id:id.startsWith('live:') ? id.replace('live:','ack:') : id, sendStatus:'confirmed' as const};
   },options);});
+}
+
+/** Only called after backend capability is explicitly configured. Never substitute OUT_ROOM. */
+export async function disbandRoom(rawName:string,eventName:string|undefined,options:Options={}):Promise<void> {
+  const event=groupDisbandEvent(eventName);
+  if(!event)throw new Error('Máy chủ chưa cung cấp API giải tán nhóm.');
+  const name=normalizeRoomName(rawName), session=currentSessionSignal();
+  const result=await getRoomHistory(name,1,{...options,fallbackOnTimeout:false,fallbackOnMalformed:false});
+  assertCurrentSession(session);
+  const user=getAuthenticatedUsername();
+  const owner=result.room.reportedOwner??result.room.owner;
+  if(!result.serverConfirmed||!user||!owner||!sameRoomName(user,owner))throw new Error('Chỉ trưởng nhóm đã xác minh mới được giải tán nhóm.');
+  const requestId=clientId();
+  cancelRoomHistory(result.room.name);
+  await enqueueAuthenticatedRequest(()=>request(event,{name:result.room.name,requestId},frame=>parseDisbandAck(frame,event,result.room.name,requestId),options));
+  assertCurrentSession(session);
+  cancelRoomHistory(result.room.name);
 }

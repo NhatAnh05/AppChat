@@ -1,6 +1,6 @@
-# LyraChat — Hybrid Media cá nhân và nhóm (Base64 + WebRTC DataChannel)
+# LyraChat — Cloudinary Media cá nhân và nhóm
 
-**Hướng dẫn hiện hành:** `npm ci` rồi `npm run dev`. Không cần chạy media server cho tệp mới. Xem [docs/HYBRID-MEDIA.md](docs/HYBRID-MEDIA.md). Các hướng dẫn media HTTP bên dưới là tài liệu lịch sử; nếu cần đọc tệp localhost cũ, sử dụng `npm run dev:legacy-media`.
+**Hướng dẫn hiện hành:** `npm ci` rồi `npm run dev`. Không cần chạy media server cho tệp mới. Xem [docs/CLOUDINARY-DISBAND.md](docs/CLOUDINARY-DISBAND.md). Các hướng dẫn media HTTP bên dưới là tài liệu lịch sử; nếu cần đọc tệp localhost cũ, sử dụng `npm run dev:legacy-media`.
 
 # LyraChat – React + TypeScript + WebSocket
 
@@ -8,12 +8,12 @@
 
 ## Khởi chạy trên WebStorm (Windows)
 
-**Bản hiện hành:** `npm run dev` chỉ chạy Vite, không cần media server. Xem [docs/HYBRID-MEDIA.md](docs/HYBRID-MEDIA.md). Dừng bản cũ trước khi chạy source mới.
+**Bản hiện hành:** `npm run dev` chỉ chạy Vite, không cần media server. Xem [docs/CLOUDINARY-DISBAND.md](docs/CLOUDINARY-DISBAND.md). Dừng bản cũ trước khi chạy source mới.
 
 1. Giải nén dự án, mở **thư mục chứa `package.json`** bằng WebStorm.
 2. Cài Node.js 22.12+ (khuyên dùng Node 22 LTS) và kiểm tra `node -v`, `npm -v`.
 3. Trong Terminal chạy `npm ci` để cài theo `package-lock.json`.
-4. Chạy `npm run dev` để khởi động Vite. Tệp mới dùng Base64 hoặc WebRTC, không cần media server. Dùng các tài khoản test được giảng viên cho phép; cả người gửi và nhận cần dùng phiên bản này.
+4. Chạy `npm run dev` để khởi động Vite. Tệp mới dùng Cloudinary (cần cấu hình `.env.local`, xem `docs/CLOUDINARY-DISBAND.md`), không cần media server riêng. Dùng các tài khoản test được giảng viên cho phép; cả người gửi và nhận cần dùng phiên bản này.
 5. Mở `http://localhost:5173/chat` (nếu dùng --port khác, dùng cổng được in ra; nếu cổng 5173 đang bận, dừng phiên Vite cũ trước).
 
 Các lệnh khác:
@@ -24,10 +24,10 @@ Các lệnh khác:
 | `npm run test:realtime:mock` | Chạy riêng các test lịch sử và gửi/nhận giả lập |
 | `npm run build` | Kiểm tra TypeScript và build Vite |
 | `npm run lint` | Kiểm tra ESLint |
-| `npm run dev` / `npm run dev:media` | Vite + Hybrid Media cá nhân/nhóm |
+| `npm run dev` / `npm run dev:media` | Vite + Cloudinary Media cá nhân/nhóm |
 | `npm run test:hybrid` | Kiểm thử Hybrid cá nhân và nhóm bằng mock |
 | `npm run dev:legacy-media` | Media HTTP localhost cũ, chỉ dùng tài khoản test |
-| `npm run dev:gateway` | Bí danh Vite (Hybrid); không cần gateway cho tệp mới |
+| `npm run dev:gateway` | Bí danh Vite; không cần gateway cho tệp mới |
 | `npm run test:media` | Kiểm thử hồi quy media |
 | `npm run media` | Chạy riêng media server |
 | `npm run test:realtime:live` | Thử gửi tin hai chiều trên server thật bằng hai tài khoản test |
@@ -39,7 +39,7 @@ Các lệnh khác:
 - Lịch sử chat 1-1 gửi `GET_PEOPLE_CHAT_MES`; lịch sử nhóm gửi `GET_ROOM_CHAT_MES` theo `chat_API.xlsx`. `CHAT_PEOPLE_GET_MES` chỉ được giữ làm event tương thích dự phòng cho máy chủ dùng giao thức cũ.
 - Không có request ID cho lịch sử hoặc ACK gửi tin. Các yêu cầu được tuần tự hóa để hạn chế ghép nhầm, nhưng phản hồi muộn từ server vẫn là giới hạn giao thức.
 - Mã `RE_LOGIN_CODE` được lưu trong `sessionStorage` theo tab, không còn lưu trong Redux hoặc `localStorage`. Frontend vẫn có nguy cơ XSS; khi triển khai công khai cần chính sách CSP và kiểm tra an toàn phụ thuộc.
-- Server giảng viên lưu tin nhắn và metadata tệp lớn; tệp lớn truyền trực tiếp giữa các trình duyệt. Chỉ tệp Base64 nhỏ nằm trong lịch sử server.
+- Server giảng viên lưu tin nhắn và URL media; tệp mới được lưu tại Cloudinary. Tệp Base64/P2P cũ vẫn đọc theo cơ chế cũ.
 
 ## Kiểm tra gửi/nhận bằng hai tài khoản test
 
@@ -75,7 +75,7 @@ Xem hướng dẫn thử nghiệm và giới hạn: [docs/GIAI_DOAN_2_TIEN_ICH_T
 Xem [`docs/GIAI_DOAN_3_4_5_KHAC_PHUC.md`](docs/GIAI_DOAN_3_4_5_KHAC_PHUC.md) để biết các thay đổi, hướng dẫn chạy WebStorm và checklist test với hai tài khoản. Khi server báo `ACTION_NOT_EXIT`, frontend chỉ thử một tên event lịch sử dự phòng và dừng thử tự động nếu không hỗ trợ; chức năng lịch sử vẫn phụ thuộc máy chủ.
 
 ## Chế độ Server Only
-Không còn Local Demo hoặc SQLite. `npm run dev:teacher` là bí danh của `npm run dev`. `npm run dev:full` dành cho gateway media riêng đã cấu hình; `npm run dev:media` mở media sandbox riêng trên localhost. Cả hai không chạy backend chat. Dữ liệu demo cũ không được chuyển lên server.
+Không còn Local Demo hoặc SQLite. `npm run dev:teacher` là bí danh của `npm run dev`. `npm run dev:full` và `npm run dev:media` đều là bí danh Vite. Không chạy backend chat. Dữ liệu demo cũ không được chuyển lên server.
 
 ## Bản vá 4 lỗi đầu
 

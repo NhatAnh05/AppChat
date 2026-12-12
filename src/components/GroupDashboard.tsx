@@ -1,3 +1,5 @@
+import { roomAccessDenied, roomAccessUnverified } from '../services/roomAccessState.ts';
+import { verifiedGroupRole, matchesGroupFilter, type GroupFilter } from '../services/groupMembershipEvents.ts';
 import { useMemo, useState } from 'react';
 import { groupDisplayName, type GroupAliases } from '../services/groupLocalPreferences.ts';
 import { makeRoomInviteCode, makeRoomInviteLink } from "../services/groupInvitation.ts";
@@ -6,12 +8,15 @@ import type { RootState } from '../store/store.ts';
 import type { ContactEntry } from '../types/contact.ts';
 import {
   normalizeGroupSearch,
-  groupOwnership,
   readableGroupError,
 } from '../services/groupManagement.ts';
 
 type GroupDashboardProps = {
   groups: ContactEntry[];
+  groupFilter: GroupFilter;
+  onGroupFilterChange:(filter:GroupFilter)=>void;
+  canDisband:boolean;
+  onDisband:(name:string)=>Promise<void>;
   groupAliases: GroupAliases;
   currentUserId: string;
   historyByChat: RootState['messages']['historyByChat'];
@@ -30,7 +35,7 @@ type GroupDashboardProps = {
  * Mọi nút rời nhóm đều phải chờ OUT_ROOM thành công trước khi cập nhật giao diện.
  */
 export function GroupDashboard({
-  groups, groupAliases,
+  groups, groupAliases, groupFilter, onGroupFilterChange, canDisband,onDisband,
   currentUserId, historyByChat, onCheckRole,
   loading,
   error,
@@ -43,12 +48,13 @@ export function GroupDashboard({
   const [keyword, setKeyword] = useState('');
   const [ascending, setAscending] = useState(true);
   const [confirmRoom, setConfirmRoom] = useState<string | null>(null);
+  const [confirmAction,setConfirmAction]=useState<"leave"|"disband">("leave");
   const [leavingRoom, setLeavingRoom] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ text: string; type: 'error' | 'success' } | null>(null);
 
   const visibleGroups = useMemo(
-    () => groups.filter(g=>[g.name,groupDisplayName(groupAliases,g.id)].some(name=>normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword)))).sort((a,b)=>groupDisplayName(groupAliases,a.id).localeCompare(groupDisplayName(groupAliases,b.id),'vi')*(ascending?1:-1)),
-    [groups, groupAliases, keyword, ascending],
+    () => groups.filter(g=>matchesGroupFilter((roomAccessDenied(g.name)||roomAccessUnverified(g.name)?'unknown':verifiedGroupRole(historyByChat[roomChatId(g.name)],currentUserId)),groupFilter)&&[g.name,groupDisplayName(groupAliases,g.id)].some(name=>normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword)))).sort((a,b)=>groupDisplayName(groupAliases,a.id).localeCompare(groupDisplayName(groupAliases,b.id),'vi')*(ascending?1:-1)),
+    [groups, groupAliases, keyword, ascending,historyByChat,currentUserId,groupFilter],
   );
 
   const copyRoom = async (roomName: string, kind: "code" | "link") => {
@@ -64,14 +70,14 @@ export function GroupDashboard({
   };
 
   const confirmLeave = async () => {
-    if (!confirmRoom || leavingRoom || groupOwnership(currentUserId,historyByChat[roomChatId(confirmRoom)])!=='non_owner') return;
+    if (!confirmRoom || leavingRoom || roomAccessDenied(confirmRoom)||roomAccessUnverified(confirmRoom)|| verifiedGroupRole(historyByChat[roomChatId(confirmRoom)],currentUserId)!==(confirmAction==='disband'?'owner':'non_owner') || (confirmAction==='disband'&&!canDisband)) return;
     const name = confirmRoom;
     setLeavingRoom(name);
     setFeedback(null);
     try {
-      await onLeave(name);
+      if(confirmAction==='disband')await onDisband(name);else await onLeave(name);
       setConfirmRoom(null);
-      setFeedback({ type: 'success', text: `Bạn đã rời nhóm "${name}".` });
+      setFeedback({ type: 'success', text: confirmAction==='disband'?`Đã giải tán nhóm "${name}".`:`Bạn đã rời nhóm "${name}".` });
     } catch (error) {
       setFeedback({ type: 'error', text: readableGroupError(error) });
     } finally {
@@ -88,7 +94,7 @@ export function GroupDashboard({
 
       <div className="lyra-groups-list-header">
         <div>
-          <h2>Nhóm của tôi</h2>
+          <h2>{groupFilter==='owner'?'Nhóm của tôi':groupFilter==='non_owner'?'Nhóm đã tham gia':'Tất cả nhóm'}</h2>
           <p>Chỉ hiển thị nhóm đã xác nhận qua máy chủ.</p>
         </div>
         <button type="button" className="lyra-groups-refresh" onClick={onRefresh} disabled={loading}>
@@ -97,7 +103,8 @@ export function GroupDashboard({
         </button>
       </div>
 
-      <div className="lyra-groups-toolbar" hidden={!groups.length}>
+      <div className="chat-filters" role="group" aria-label="Phân loại nhóm">{([['all','Tất cả'],['owner','Nhóm của tôi'],['non_owner','Nhóm đã tham gia']] as const).map(([id,label])=><button type="button" key={id} className={groupFilter===id?'active':''} aria-pressed={groupFilter===id} onClick={()=>onGroupFilterChange(id)}>{label} ({groups.filter(g=>matchesGroupFilter((roomAccessDenied(g.name)||roomAccessUnverified(g.name)?'unknown':verifiedGroupRole(historyByChat[roomChatId(g.name)],currentUserId)),id)).length})</button>)}</div>
+      <div className="lyra-groups-toolbar">
         <label className="lyra-groups-search">
           <i className="bi bi-search" />
           <input
@@ -119,7 +126,7 @@ export function GroupDashboard({
       {visibleGroups.length === 0 ? (
         <div className="lyra-groups-empty">
           <span className="lyra-section-art"><i className="bi bi-people-fill"/></span>
-          <strong>{loading ? 'Đang đồng bộ danh sách nhóm…' : error ? 'Chưa tải được danh sách nhóm' : keyword ? 'Không tìm thấy nhóm phù hợp' : 'Bạn chưa có nhóm nào'}</strong>
+          <strong>{loading ? 'Đang đồng bộ danh sách nhóm…' : error ? 'Chưa tải được danh sách nhóm' : keyword ? 'Không tìm thấy nhóm phù hợp' : groupFilter==='owner'?'Bạn chưa tạo nhóm nào':groupFilter==='non_owner'?'Bạn chưa tham gia nhóm nào':'Bạn chưa có nhóm nào'}</strong>
           <p>{loading ? 'Đang lấy dữ liệu từ máy chủ.' : error ? 'Hãy nhấn Làm mới để thử lại.' : keyword ? 'Hãy thử từ khóa khác.' : 'Tạo nhóm để trò chuyện, chia sẻ và làm việc cùng nhau.'}</p>
           {!keyword && <button type="button" onClick={onCreate}>+ Tạo nhóm ngay</button>}
         </div>
@@ -127,7 +134,7 @@ export function GroupDashboard({
         <div className="lyra-groups-grid">
           {visibleGroups.map(group => {
             const history=historyByChat[roomChatId(group.name)];
-            const ownership=groupOwnership(currentUserId,history);
+            const ownership=roomAccessDenied(group.name)||roomAccessUnverified(group.name)?'unknown':verifiedGroupRole(history,currentUserId);
             return (
             <article className="lyra-group-card" key={group.id}>
               <div className="lyra-group-card-main">
@@ -146,13 +153,12 @@ export function GroupDashboard({
                 </button>
                 <button type="button" onClick={() => void copyRoom(group.name,"link")}><i className="bi bi-link-45deg" /> Link mời</button>
                 {ownership==='owner' ? <>
-                  <button type="button" className="danger" disabled title="Máy chủ chưa hỗ trợ xóa nhóm"><i className="bi bi-trash3" /> Xóa nhóm</button>
-                  <button type="button" disabled title="Máy chủ chưa hỗ trợ chuyển quyền"><i className="bi bi-person-gear" /> Chuyển quyền</button>
-                </> : ownership==='unknown' ? <button type="button" disabled={history?.loading} onClick={()=>onCheckRole(group.name)}><i className="bi bi-shield-check" /> {history?.loading?'Đang xác minh...':'Kiểm tra quyền'}</button> : <button type="button" className="danger" onClick={() => { setConfirmRoom(group.name); setFeedback(null); }}>
+                  <button type="button" className="danger" disabled={!canDisband} title={canDisband?"Giải tán nhóm cho tất cả thành viên":"Máy chủ chưa cung cấp API giải tán nhóm"} onClick={()=>{setConfirmAction('disband');setConfirmRoom(group.name);setFeedback(null);}}><i className="bi bi-trash3" /> Giải tán nhóm</button>
+                </> : ownership==='unknown' ? <button type="button" disabled={history?.loading} onClick={()=>onCheckRole(group.name)}><i className="bi bi-shield-check" /> {history?.loading?'Đang xác minh...':'Kiểm tra quyền'}</button> : <button type="button" className="danger" onClick={() => { setConfirmAction('leave');setConfirmRoom(group.name); setFeedback(null); }}>
                   <i className="bi bi-box-arrow-right" /> Rời nhóm
                 </button>}
               </div>
-              {ownership==='owner' && <p className="lyra-group-action-note">Chỉ trưởng nhóm được xóa nhóm. Máy chủ chưa hỗ trợ xóa hoặc chuyển quyền.</p>}
+              {ownership==='owner' && <p className="lyra-group-action-note">{canDisband?'Chỉ trưởng nhóm được giải tán nhóm cho tất cả thành viên.':'Bạn có quyền giải tán nhóm; máy chủ chưa cung cấp API thực thi.'}</p>}
               {ownership==='unknown' && <p className="lyra-group-action-note">Làm mới quyền trước khi quản lý hoặc rời nhóm.</p>}
             </article>
           );})}
@@ -161,15 +167,15 @@ export function GroupDashboard({
 
       {confirmRoom && (
         <div className="lyra-modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget && !leavingRoom) setConfirmRoom(null); }}>
-          <section className="lyra-modal lyra-group-confirm" role="dialog" aria-modal="true" aria-label="Xác nhận rời nhóm">
+          <section className="lyra-modal lyra-group-confirm" role="dialog" aria-modal="true" aria-label={confirmAction==='disband'?'Xác nhận giải tán nhóm':'Xác nhận rời nhóm'}>
             <span className="lyra-group-confirm-icon"><i className="bi bi-box-arrow-right" /></span>
-            <h2>Rời nhóm “{confirmRoom}”?</h2>
-            <p>Bạn sẽ không còn thấy nhóm trong danh sách khi máy chủ xác nhận rời nhóm. Việc rời nhóm có thể bị từ chối nếu bạn là chủ phòng.</p>
+            <h2>{confirmAction==='disband'?'Giải tán':'Rời'} nhóm “{confirmRoom}”?</h2>
+            <p>{confirmAction==='disband'?'Nhóm sẽ bị giải tán cho tất cả thành viên sau khi máy chủ xác nhận. Hành động này không thể hoàn tác.':'Bạn sẽ không còn thấy nhóm sau khi máy chủ xác nhận rời nhóm. Các thành viên khác không bị ảnh hưởng.'}</p>
             {feedback?.type === 'error' && <p role="alert" className="lyra-groups-alert error">{feedback.text}</p>}
             <div className="lyra-modal-actions">
-              <button type="button" disabled={Boolean(leavingRoom)} onClick={() => setConfirmRoom(null)}>Ở lại nhóm</button>
-              <button type="button" className="lyra-confirm-leave-button" disabled={Boolean(leavingRoom)||groupOwnership(currentUserId,historyByChat[roomChatId(confirmRoom)])!=='non_owner'} onClick={() => void confirmLeave()}>
-                {leavingRoom ? 'Đang chờ xác nhận...' : 'Xác nhận rời nhóm'}
+              <button type="button" disabled={Boolean(leavingRoom)} onClick={() => setConfirmRoom(null)}>Hủy</button>
+              <button type="button" className="lyra-confirm-leave-button" disabled={Boolean(leavingRoom)||verifiedGroupRole(historyByChat[roomChatId(confirmRoom)],currentUserId)!==(confirmAction==='disband'?'owner':'non_owner') || (confirmAction==='disband'&&!canDisband)} onClick={() => void confirmLeave()}>
+                {leavingRoom ? 'Đang chờ xác nhận...' : confirmAction==='disband'?'Xác nhận giải tán nhóm':'Xác nhận rời nhóm'}
               </button>
             </div>
           </section>

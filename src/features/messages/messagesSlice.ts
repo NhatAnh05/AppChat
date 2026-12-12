@@ -4,6 +4,8 @@ import { peopleChatService } from "../../services/peopleChatService.ts";
 import { mergeChatBackup } from "../../services/chatBackup.ts";
 import { mergeChatHistory } from "../../services/chatHistoryReconciliation.ts";
 import type { CreatedRoomMember } from "../../services/createRoomProtocol.ts";
+import { getAuthenticatedUsername } from '../../services/loginService.ts';
+import { confirmedRoomMemberNames } from '../../services/roomRoster.ts';
 import { getRoomHistory, RoomHistoryReadError } from "../../services/roomChatService.ts";
 
 type ConversationHistoryState = {
@@ -51,7 +53,7 @@ export const fetchPeopleChatHistory = createAsyncThunk<
 export const fetchRoomChatHistory = createAsyncThunk<
     FetchHistoryResult, FetchHistoryArgs, {rejectValue:HistoryRejection}
 >('messages/fetchRoomChatHistory', async ({username,chatId,page=1},{rejectWithValue,signal})=>{
-  try { const result = await getRoomHistory(username,page,{signal,fallbackOnMalformed:false,fallbackOnTimeout:false}); return {chatId,page,messages:result.messages,roomMembers:result.room.user,roomMembersError:result.membersError,roomOwner:result.room.owner,roomReportedOwner:result.room.reportedOwner,roomServerConfirmed:result.serverConfirmed}; }
+  try { const result = await getRoomHistory(username,page,{signal,fallbackOnMalformed:false,fallbackOnTimeout:false}); const user=getAuthenticatedUsername(); if(!user||!confirmedRoomMemberNames(result.room.user,result.room.reportedOwner,result.serverConfirmed).some(name=>name.trim().toLowerCase()===user.trim().toLowerCase()))return rejectWithValue({message:'Chưa đủ dữ liệu xác minh thành viên nhóm. Lịch sử mới chưa được hiển thị.'}); return {chatId,page,messages:result.messages,roomMembers:result.room.user,roomMembersError:result.membersError,roomOwner:result.room.owner,roomReportedOwner:result.room.reportedOwner,roomServerConfirmed:result.serverConfirmed}; }
   catch(error){return rejectWithValue({message:error instanceof Error?error.message:'Không tải được lịch sử nhóm.',...(error instanceof RoomHistoryReadError && error.members!==undefined?{roomMembers:error.members}:{})});}
 },{
   condition:({chatId,username,page=1,force=false},{getState})=>{
@@ -74,15 +76,18 @@ const messagesSlice = createSlice({
     resetMessages: () => initialState,
     // CREATE/JOIN ACK is a verified snapshot, not a response to a paginated
     // history request. Keep it available even if the history API is broken.
-    seedRoomSnapshot: (state, action:PayloadAction<{chatId:string;members:CreatedRoomMember[];messages:ChatMessage[];owner?:string}>)=>{
-      const {chatId,members,messages,owner}=action.payload;
+    seedRoomSnapshot: (state, action:PayloadAction<{chatId:string;members?:CreatedRoomMember[];messages:ChatMessage[];owner?:string;membersError?:string}>)=>{
+      const {chatId,members,messages,owner,membersError}=action.payload;
       if(!chatId.startsWith('room:')||messages.some(m=>m.chatId!==chatId||m.type!==1))return;
       const history=state.historyByChat[chatId]??{loading:false,error:null,loadedPages:[],hasMore:false};
       history.roomMembers=members;
-      history.roomOwner=owner && members.some(m=>m.name===owner)?owner:undefined;
+      history.roomOwner=owner && members?.some(m=>m.name===owner)?owner:undefined;
       history.roomReportedOwner=owner;
       history.roomServerConfirmed=true;
-      history.roomMembersError=undefined;
+      history.roomMembersError=membersError;
+      history.error=null;
+      history.loading=false;
+      history.requestId=undefined; // a verified snapshot supersedes an older in-flight read
       state.historyByChat[chatId]=history;
       const current=state.messages.filter(m=>m.chatId===chatId);
       state.messages=state.messages.filter(m=>m.chatId!==chatId);

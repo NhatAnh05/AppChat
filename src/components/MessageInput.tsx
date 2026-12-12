@@ -29,12 +29,13 @@ type MessageInputProps = {
   currentUserId: string;
   onMessageSent?: () => void;
   isGroup?: boolean;
+  groupAccessVerified?:boolean;
   replyTo?: ReplyReference | null;
   mentionRequest?: {id:number;text:string}|null;
   onCancelReply?: () => void;
 };
 
-export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, onMessageSent, isGroup = false, replyTo, mentionRequest, onCancelReply }: MessageInputProps) {
+export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, onMessageSent, isGroup = false, groupAccessVerified=true, replyTo, mentionRequest, onCancelReply }: MessageInputProps) {
   const [workspaceSession] = useState(currentSessionSignal);
   const voice = useVoiceRecorder(workspaceSession);
   const roomGrant = useRef<{draft:DraftFile[];at:number;version:number;promise:Promise<string[]>}|null>(null);
@@ -123,6 +124,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
 
   const sendContent = async (value: string, clearInput = false, session = workspaceSession) => {
     assertCurrentSession(session);
+    if(isGroup&&!groupAccessVerified)throw new Error("Chưa xác minh được quyền thành viên nhóm. Hãy làm mới nhóm trước khi gửi.");
     const trimmedContent = value.trim();
     if (!trimmedContent) return;
     if (sendBusyRef.current) throw new Error("Đang gửi một tin nhắn khác, vui lòng thử lại.");
@@ -216,6 +218,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
   };
 
   const getRoomMembers=()=>{
+    if(isGroup&&!groupAccessVerified)return Promise.reject(new Error("Chưa xác minh được quyền thành viên nhóm."));
     const now=Date.now();
     const room=roomNameFromChatId(chatId);
     const version=roomAccessVersion(room);
@@ -234,10 +237,11 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
     // Failed or unconfirmed sends are retained in the message bubble; do not resend from the draft.
     if(mediaDraft?.some(row=>row.kind==='audio'))voice.clearFile();
   };
+  if(isGroup&&!groupAccessVerified)return <div className="lyra-composer-error" role="status">Chưa xác minh được quyền thành viên. Hãy làm mới thông tin nhóm trước khi gửi. Bản nháp vẫn được giữ lại.</div>;
   return (
       <form className={`message-input-container ${replyTo || visibleError ? "has-reply" : ""}`} onSubmit={handleSubmit}
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={dropMedia}>
-        {mediaDraft&&<MediaDraft files={mediaDraft} session={workspaceSession} upload={(file,kind,signal,onProgress)=>uploadMedia(file,kind,currentUserId,isGroup?roomNameFromChatId(chatId):chatId,isGroup,workspaceSession,{signal,onProgress,inlineLimit:Math.floor(4096/mediaDraft.length),roomMembers:isGroup?getRoomMembers:undefined})} onSend={sendAlbum} onClose={()=>setMediaDraft(null)}/>}
+        {mediaDraft&&<MediaDraft files={mediaDraft} session={workspaceSession} upload={(file,kind,signal,onProgress)=>uploadMedia(file,kind,currentUserId,isGroup?roomNameFromChatId(chatId):chatId,isGroup,workspaceSession,{signal,onProgress,roomMembers:isGroup?getRoomMembers:undefined})} onSend={sendAlbum} onClose={()=>setMediaDraft(null)}/>}
         {cameraOpen&&<CameraCapture session={workspaceSession} onClose={()=>setCameraOpen(false)} onCapture={(file,kind)=>{setCameraOpen(false);void handleMediaFiles([file],kind);}}/>}
         {visibleError && <div className={`lyra-composer-error${groupUncertain?' lyra-composer-uncertain':''}`} role={groupUncertain?'status':'alert'}>
           <span>{groupUncertain?'Chưa có xác nhận từ máy chủ. Không gửi lại ngay để tránh trùng tin.':visibleError}</span>

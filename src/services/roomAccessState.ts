@@ -8,14 +8,17 @@ export function isRoomAccessDenied(message:string):boolean {
 const key=(name:string)=>name.trim().toLowerCase();
 let scope:AbortSignal|undefined;
 const denied=new Set<string>();
+const unverified=new Set<string>();
 const canonicalNames=new Map<string,string>();
 const versions=new Map<string,number>();
 const listeners=new Set<(name:string,message:string)=>void>();
-function resetIfNeeded(){const session=currentSessionSignal();if(scope!==session){scope=session;denied.clear();canonicalNames.clear();versions.clear();}}
+function resetIfNeeded(){const session=currentSessionSignal();if(scope!==session){scope=session;denied.clear();unverified.clear();canonicalNames.clear();versions.clear();}}
 export function roomAccessDenied(name:string):boolean{resetIfNeeded();return denied.has(key(name));}
+export function roomAccessUnverified(name:string):boolean{resetIfNeeded();return unverified.has(key(name));}
+export function markRoomAccessUnverified(name:string,session=currentSessionSignal()):void{if(!isCurrentSession(session))return;resetIfNeeded();unverified.add(key(name));}
 export function roomAccessVersion(name:string):number{resetIfNeeded();return versions.get(key(name))??0;}
 export function canonicalRoomName(name:string):string{resetIfNeeded();return canonicalNames.get(key(name))??name;}
-export function confirmRoomAccess(name:string,session=currentSessionSignal()):void{if(!isCurrentSession(session))return;resetIfNeeded();denied.delete(key(name));canonicalNames.set(key(name),name);}
+export function confirmRoomAccess(name:string,session=currentSessionSignal()):void{if(!isCurrentSession(session))return;resetIfNeeded();denied.delete(key(name));unverified.delete(key(name));canonicalNames.set(key(name),name);}
 
 export function rejectRoomAccess(name:string,message:string,session=currentSessionSignal()):void{
   if(!isCurrentSession(session)||!isRoomAccessDenied(message))return;

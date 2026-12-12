@@ -5,6 +5,7 @@ import { currentSessionSignal,assertCurrentSession } from './sessionScope.ts';
 import { readPeerMedia,readPeerMediaForRequester,storePeerMedia } from './hybridMediaCache.ts';
 import { validPeerRef,sha256,hasCurrentRoomMediaMembers,type PeerMediaRef } from './hybridMediaProtocol.ts';
 import { verifiedMediaRoomMembers } from './groupMediaRoster.ts';
+import { clientId } from '../utils/clientId.ts';
 const CHUNK=16*1024, TIMEOUT=120_000;
 const RTC_CONFIG:RTCConfiguration={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
 type Packet={type:'media-offer'|'media-answer'|'media-deny';transferId:string;ref?:PeerMediaRef;sdp?:string;at:number};
@@ -44,7 +45,7 @@ export async function fetchPeerMedia(user:string,ref:PeerMediaRef,session=curren
  assertCurrentSession(session);if(ref.scope!=='room'&&!sameChatUser(ref.peer,user))throw new Error('Tệp gốc không còn trên thiết bị này.');if(sameChatUser(ref.owner,user))throw new Error('Tệp gốc không còn trên thiết bị này.');
  if(ref.scope==='room'){const members=await verifiedMediaRoomMembers(ref.peer,user,session);cancellation?.throwIfAborted();assertCurrentSession(session);if(!hasCurrentRoomMediaMembers(ref,user,members))throw new Error('Không còn quyền nhận tệp nhóm hoặc người gửi đã rời nhóm.');}
  if(typeof RTCPeerConnection==='undefined')throw new Error('Trình duyệt không hỗ trợ WebRTC.');
- const pc=new RTCPeerConnection(RTC_CONFIG),ch=pc.createDataChannel('lyra-media-v1',{ordered:true});ch.binaryType='arraybuffer';const id=crypto.randomUUID(),controller=new AbortController(),abort=AbortSignal.any([session,controller.signal,...(cancellation?[cancellation]:[])]);
+ const pc=new RTCPeerConnection(RTC_CONFIG),ch=pc.createDataChannel('lyra-media-v1',{ordered:true});ch.binaryType='arraybuffer';const id=clientId(),controller=new AbortController(),abort=AbortSignal.any([session,controller.signal,...(cancellation?[cancellation]:[])]);
  return new Promise<Blob>((resolve,reject)=>{let done=false,finishing=false,received=0;const chunks:ArrayBuffer[]=[];
  const finish=(error?:Error,blob?:Blob)=>{if(done)return;done=true;clearTimeout(timer);off();abort.removeEventListener('abort',cancel);controller.abort();ch.close();pc.close();if(error)reject(error);else resolve(blob!);};
  const cancel=()=>finish(new Error('Đã hủy nhận tệp.'));const timer=setTimeout(()=>finish(new Error('Hết thời gian chờ. Người gửi cần online trên thiết bị có tệp; mạng có thể cần TURN.')),TIMEOUT);

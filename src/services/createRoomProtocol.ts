@@ -7,6 +7,8 @@ export type CreatedRoom = {
   /** A fresh room history and roster verified the authenticated user. */
   membershipVerifiedByHistory?: true;
   owner?: string;
+  alreadyMember?: boolean;
+  membersError?: string;
 };
 
 export type CreateRoomResponse =
@@ -16,7 +18,7 @@ export type CreateRoomResponse =
 /** Frontend guardrail, not a claimed server-side length restriction. */
 export function normalizeRoomName(name: string): string {
   const normalized = name.trim();
-  if (!normalized) throw new Error('Vui lòng nhập tên nhóm.');
+  if (!normalized) throw new Error(name.length ? 'Vui lòng nhập tên nhóm không chỉ chứa khoảng trắng.' : 'Vui lòng nhập tên nhóm.');
   if (normalized.length > 80) throw new Error('Tên nhóm không được vượt quá 80 ký tự.');
   if (Array.from(normalized).some(char => { const code = char.charCodeAt(0); return code <= 31 || code === 127; })) throw new Error('Tên nhóm chứa ký tự không hợp lệ.');
   return normalized;
@@ -78,9 +80,11 @@ export function parseCreateRoomResponse(input: unknown): CreateRoomResponse | nu
       return {status:'error',message:`CREATE_ROOM: data.user[${index}].name phải là tên thành viên dạng chuỗi.`};
     }
     const name=member.name.trim();
-    const previous=members.find(m=>m.id===id||m.name.toLowerCase()===name.toLowerCase());
-    if(previous){if(previous.id!==id||previous.name.toLowerCase()!==name.toLowerCase())return {status:'error',message:'CREATE_ROOM: danh sách thành viên mâu thuẫn.'};continue;}
+    if(members.some(m=>m.id===id&&m.name.toLowerCase()!==name.toLowerCase()))return {status:'error',message:'CREATE_ROOM: danh sách thành viên mâu thuẫn.'};
+    if(members.some(m=>m.name.toLowerCase()===name.toLowerCase()))continue;
     members.push({id: id as number, name});
   }
-  return {status:'success',room:{name:room.name.trim(),user:members,chatMess:room.chatMess}};
+  const owners=sources.flatMap(v=>typeof v.own==='string'&&v.own.trim()?[v.own.trim()]:[]);
+  const owner=owners.length&&owners.every(v=>v.toLowerCase()===owners[0].toLowerCase())?owners[0]:undefined;
+  return {status:'success',room:{name:room.name.trim(),user:members,chatMess:room.chatMess,...(owner?{owner}:{})}};
 }

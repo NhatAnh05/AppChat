@@ -23,7 +23,8 @@ export function mergeChatHistory(previous: ChatMessage[], page: ChatMessage[]): 
     stable.set(m.id, {...m,...(old && old.historyPage===undefined?{historyPage:undefined}:{}),...(old?.sendStatus==='confirmed'?{sendStatus:'confirmed' as const}:{}),
       ...(old?.orderAt || (old && old.createdAt!==m.createdAt)?{orderAt:old.orderAt??old.createdAt}:{}),...(old?.displayId?{displayId:old.displayId}:{}),...(old?.reconciledLiveId?{reconciledLiveId:old.reconciledLiveId}:{})});
   }
-  const pending = [...new Map([...previous,...page].filter(provisional).map(m=>[m.id,m])).values()];
+  const reconciledIds=new Set([...stable.values()].map(m=>m.reconciledLiveId).filter(Boolean));
+  const pending = [...new Map([...previous,...page].filter(m=>provisional(m)&&!reconciledIds.has(m.id)).map(m=>[m.id,m])).values()];
   const rows=[...stable.values()];
   const temporary = pending.filter(m=>/^(live|ack):/.test(m.id));
   const matches = (m:ChatMessage,row:ChatMessage) => !row.reconciledLiveId && sameMessage(m,row, fresh.has(row.id) || (m.id.startsWith('ack:') && m.knownServerIds && !m.knownServerIds.includes(row.id)) ? 2000 : 0);

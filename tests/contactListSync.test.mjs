@@ -38,9 +38,9 @@ test('Fresh list read queues separately; regular callers coalesce; next response
   s.receive({event:'GET_USER_LIST',status:'success',data:{userList:[{...team,type:'1'}]}});assert.deepEqual(await b,[team]);
  }finally{disconnectLoginSession()}
 });
-test('Refresh wiring: polling, focus, visibility, unknown room and manual refresh even for empty groups',()=>{
+test('Refresh wiring: polling, focus, visibility, targeted verification and manual refresh even for empty groups',()=>{
  const app=read('App.tsx'),dashboard=read('components/GroupDashboard.tsx'),list=read('components/ChatList.tsx');
  assert.equal(CONTACT_LIST_REFRESH_MS,30_000);assert.ok(CONTACT_LIST_EVENT_MIN_MS>=5000);
- assert.match(app,/setInterval\(refresh,CONTACT_LIST_REFRESH_MS\)/);assert.match(app,/addEventListener\('focus',refresh\)/);assert.match(app,/roomBuffer\.push\(data\);[^\n]*\n\s*requestContactRefresh\.current\(\)/);
+ assert.match(app,/setInterval\(refresh,CONTACT_LIST_REFRESH_MS\)/);assert.match(app,/addEventListener\('focus',refresh\)/);assert.match(app,/if\(!group\)return;\s*roomBuffer\.push\(data\);/);assert.match(app,/memberRefreshTimes\.current\.set\(key,now\);\s*void dispatch\(fetchRoomChatHistory/);
  assert.doesNotMatch(dashboard,/lyra-groups-list-header" hidden/);assert.match(list,/aria-label="Đồng bộ danh sách"/);
 });

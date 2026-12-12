@@ -4,7 +4,7 @@ import {inlineUrl,isInlineUrl,peerUrl,parsePeerUrl,sha256,INLINE_BYTES,sameRef} 
 import {encodeMediaCollection,parseMediaCollection} from '../src/services/mediaMessage.ts';
 import {isSafeMediaUrl} from '../src/services/mediaProtocol.ts';
 import {encodeChatContent,decodeChatContent} from '../src/services/chatContentCodec.ts';
-import {uploadMedia} from '../src/services/mediaUpload.ts';
+import {prepareLegacyMedia as uploadMedia} from '../src/services/mediaUpload.ts';
 import {currentSessionSignal} from '../src/services/sessionScope.ts';
 const bytes=new Uint8Array(INLINE_BYTES).map((_,i)=>i%256);
 const ref={id:'12345678-1234-4321-1234-123456789012',owner:'Alice',peer:'Bob',mime:'video/mp4',size:5000,sha256:'a'.repeat(64)};

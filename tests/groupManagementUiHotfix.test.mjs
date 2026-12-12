@@ -22,7 +22,7 @@ test('Ownership classification fails closed during refresh, error and absent met
   assert.equal(groupOwnership('Alice',{...h,loading:true}),'unknown');
   assert.equal(groupOwnership('Alice',{...h,error:'timeout'}),'unknown');
   assert.equal(groupOwnership('Alice',undefined),'unknown');
-  assert.throws(()=>assertGroupCanLeave(' ALICE ','Alice'),/chuyển quyền/);
+  assert.throws(()=>assertGroupCanLeave(' ALICE ','Alice'),/giải tán nhóm/);
   assert.throws(()=>assertGroupCanLeave('Bob',undefined),/Chưa xác minh/);
   assert.doesNotThrow(()=>assertGroupCanLeave('Bob','Alice'));
 });

@@ -4,7 +4,7 @@ import { useSelector } from "react-redux";
 import type { RootState } from "../store/store";
 import type { ContactEntry } from "../types/contact";
 
-import { groupOwnership } from "../services/groupManagement";
+import { verifiedGroupRole } from "../services/groupMembershipEvents.ts";
 import { roomChatId } from "../services/roomChatProtocol";
 
 type DirectoryTab = "friends" | "groups";
@@ -67,7 +67,7 @@ export function ContactDirectory({onRefresh, onCreateRoom, onJoinRoom, onOpenGro
   const [activeTab, setActiveTab] = useState<DirectoryTab>("friends");
   const history = useSelector((state: RootState) => state.messages.historyByChat);
   const [filter, setFilter] = useState("all");
-  const role = (entry: ContactEntry) => groupOwnership(currentUserId, history[roomChatId(entry.name)]);
+  const role = (entry: ContactEntry) => verifiedGroupRole(history[roomChatId(entry.name)],currentUserId);
   const [query, setQuery] = useState("");
   const [ascending, setAscending] = useState(true);
   const entries = activeTab === "friends" ? friends : groups;

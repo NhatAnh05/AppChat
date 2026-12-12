@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {peerUrl,parsePeerUrl,sameRef,roomMediaAudience,canServePeerMedia,hasCurrentRoomMediaMembers,sha256} from '../src/services/hybridMediaProtocol.ts';
 import {encodeMediaCollection,parseMediaCollection} from '../src/services/mediaMessage.ts';
 import {makeRoomMessageRequest,mapRoomMessage} from '../src/services/roomChatProtocol.ts';
-import {uploadMedia} from '../src/services/mediaUpload.ts';
+import {prepareLegacyMedia as uploadMedia} from '../src/services/mediaUpload.ts';
 import {readPeerMedia,readPeerMediaForRequester,storePeerMedia} from '../src/services/hybridMediaCache.ts';
 import {currentSessionSignal} from '../src/services/sessionScope.ts';
 import {verifiedMediaRoomMembers} from '../src/services/groupMediaRoster.ts';

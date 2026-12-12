@@ -25,13 +25,13 @@ export default function MediaAttachment({media,thumbnail=false,onOpen}:{media:Ly
   const resolved=useResolvedMedia(media.url);
   const url=resolved.url;
   const ownMedia=Boolean(url)&&(Boolean(resolved.peer)||isInlineUrl(url)||Boolean(ownMediaUrl(media.url)));
-  if(resolved.peer&&!url)return <div className="lyra-media-fallback"><i className="bi bi-file-earmark-arrow-down"/><strong>{media.name}</strong><small>{formatSize(media.size)} · WebRTC P2P{resolved.peer.scope==='room'?' · Nhóm':''}</small><button type="button" disabled={resolved.busy} onClick={resolved.receive}>{resolved.busy?'Đang nhận…':'Nhận tệp trực tiếp'}</button><small role="status">{resolved.error||'Người gửi cần online trên thiết bị có tệp gốc.'}</small></div>;
+  if(resolved.peer&&!url)return <div className="lyra-media-fallback"><i className="bi bi-file-earmark-arrow-down"/><strong>{media.name}</strong><small>{formatSize(media.size)} · WebRTC P2P{resolved.peer.scope==='room'?' · Nhóm':''}</small><button type="button" disabled={resolved.busy} onClick={resolved.receive}>{resolved.busy?'Đang chờ kết nối / nhận…':resolved.error?'Thử nhận lại':'Nhận tệp trực tiếp'}</button><small role="status">{resolved.error||'Đã nhận thông tin tệp, chưa tải nội dung. Người gửi cần online trên thiết bị có tệp gốc; có thể thử lại sau.'}</small></div>;
   const download=async()=>{
     if(downloadBusy)return;
     const session=currentSessionSignal();
     setDownloadBusy(true);setDownloadError('');
     try{
-      const response=await fetch(url,{credentials:'same-origin',signal:session});
+      const response=await fetch(url,{credentials:'same-origin',referrerPolicy:'no-referrer',redirect:'error',signal:session});
       if(!response.ok || /^(application\/json|text\/html)/i.test(response.headers.get('content-type')||''))throw new Error(`Không tải được tệp (HTTP ${response.status}). Tệp cũ có thể chưa có quyền hoặc không còn tồn tại.`);
       const blob=await response.blob();assertCurrentSession(session);
       const blobUrl=URL.createObjectURL(blob);

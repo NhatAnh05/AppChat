@@ -67,6 +67,7 @@ export class WebSocketService {
 
     /** Hand over a backend-authenticated socket from LOGIN/RE_LOGIN. */
     adopt(socket: WebSocket, authenticated = true): void {
+        if (this.socket === socket) { this.authenticated = authenticated; this.updateStatus(socket.readyState === WebSocket.OPEN ? 'CONNECTED' : 'CONNECTING'); return; }
         if (this.socket && this.socket !== socket) this.disconnect();
         this.socket = socket;
         this.authenticated = authenticated;

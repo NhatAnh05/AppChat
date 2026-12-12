@@ -1,3 +1,5 @@
+import type { GroupFilter } from "../services/groupMembershipEvents.ts";
+import { normalizeGroupSearch } from '../services/groupManagement.ts';
 import type {ChatCustomization,ChatCustomizations} from '../services/chatCustomization';
 import { useEffect, useMemo, useState } from "react";
 import type { Chat } from "../types/chat";
@@ -13,12 +15,16 @@ type ChatListProps = {
   onQueryChange: (query: string) => void;
   onSearchUser: (username: string) => void;
   searchingUser: boolean;
+  groupSearchNames?: string[];
+  onJoinSearch?: (name:string)=>void;
   onCompose: () => void;
   onRefresh?:()=>void;
   listLoading?:boolean;
   listError?:string|null;
   groupMode?: boolean;
   groupRole?: (chat: Chat) => string;
+  groupFilter?: GroupFilter;
+  onGroupFilterChange?: (filter:GroupFilter)=>void;
 };
 
 type SearchResult = {
@@ -27,8 +33,7 @@ type SearchResult = {
   error: string;
 };
 
-export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false, groupRole,onRefresh,listLoading,listError,custom,onCustomize,onUnread,onRead,onDelete,onArchive}: ChatListProps) {
-  const [groupFilter,setGroupFilter]=useState("all");
+export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onSearchUser, searchingUser, groupSearchNames=[], onJoinSearch, onCompose, groupMode = false, groupRole,groupFilter="all",onGroupFilterChange,onRefresh,listLoading,listError,custom,onCustomize,onUnread,onRead,onDelete,onArchive}: ChatListProps) {
   const [groupSort,setGroupSort]=useState(false);
   const [filter, setFilter] = useState<"all" | "people" | "group" | "unread">("all");
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null);
@@ -38,7 +43,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
   // Các cuộc trò chuyện hiện có
   const filteredChats = useMemo(() =>
           chats.filter((chat) =>
-              (groupMode ? chat.kind === 'group' && (groupFilter === 'all' || groupRole?.(chat) === groupFilter) : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount||chat.manuallyUnread) : (chat.kind ?? "people") === filter)) && [chat.name,chat.localAlias??chat.name].some(name=>name.toLowerCase().includes(keyword.toLowerCase()))
+              (groupMode ? chat.kind === 'group' && (groupFilter === 'all' || groupRole?.(chat) === groupFilter) : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount||chat.manuallyUnread) : (chat.kind ?? "people") === filter)) && [chat.name,chat.localAlias??chat.name].some(name=>groupMode?normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword)):name.toLowerCase().includes(keyword.toLowerCase()))
           ).sort((a,b)=>groupMode && groupSort ? a.name.localeCompare(b.name,"vi") : 0), [chats, keyword, filter, groupMode, groupFilter, groupRole, groupSort]
   );
 
@@ -155,7 +160,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
             )}
           </label><button type="button" className="filter-toggle-button" aria-label={groupMode ? "Sắp xếp nhóm A–Z" : "Lọc tin chưa đọc"} title={groupMode ? "Sắp xếp nhóm A–Z" : "Lọc tin chưa đọc"} aria-pressed={groupMode ? groupSort : filter === "unread"} onClick={() => groupMode ? setGroupSort(v=>!v) : setFilter(current => current === "unread" ? "all" : "unread")}><i className="bi bi-sliders2" /></button></div>
 
-          {groupMode && <div className="chat-filters" role="group" aria-label="Lọc nhóm">{[["all","Tất cả"],["owner","Của tôi"],["non_owner","Đã tham gia"]].map(([id,label])=><button key={id} className={groupFilter===id?"active":""} onClick={()=>setGroupFilter(id)}>{label}</button>)}</div>}
+          {groupMode && <div className="chat-filters" role="group" aria-label="Lọc nhóm">{([["all","Tất cả"],["owner","Của tôi"],["non_owner","Đã tham gia"]] as const).map(([id,label])=><button key={id} className={groupFilter===id?"active":""} aria-pressed={groupFilter===id} onClick={()=>onGroupFilterChange?.(id)}>{label}</button>)}</div>}
           {!groupMode && <div className="chat-filters" role="group" aria-label="Lọc cuộc trò chuyện">
             <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>Tất cả</button>
             <button className={filter === "people" ? "active" : ""} onClick={() => setFilter("people")}>Cá nhân</button>
@@ -198,7 +203,10 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
                   </div>
               )}
 
-          {groupMode && keyword && filteredChats.length === 0 && <div className="list-empty">Không tìm thấy nhóm.</div>}
+          {groupMode && keyword && <div className="search-result">
+            {groupSearchNames.filter(name=>normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword))&&!chats.some(chat=>chat.kind==='group'&&chat.name.trim().toLowerCase()===name.trim().toLowerCase())).slice(0,20).map(name=><div key={name} className="list-empty"><strong>{name}</strong><button className="directory-filter" onClick={()=>onJoinSearch?.(name)}>Tham gia</button></div>)}
+            {filteredChats.length===0&&<div className="list-empty">Không tìm thấy trong nhóm của bạn.<button className="directory-filter" onClick={()=>onJoinSearch?.(keyword)}>Tham gia theo tên / mã mời</button></div>}
+          </div>}
           {!groupMode && !keyword && filteredChats.length === 0 && (
               <div className="list-empty">
                 <strong>{groupMode ? 'Chưa tham gia nhóm nào' : filter === 'unread' ? 'Bạn đã đọc hết tin nhắn' : 'Chưa có cuộc trò chuyện'}</strong>
