@@ -317,7 +317,7 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
       {!firstPageLoaded && !history?.error && visibleMessages.length===0 && <p className="empty-messages">Đang tải lịch sử tin nhắn...</p>}
       {view === 'media' && (firstPageLoaded || visibleMessages.length>0) ? <div className="lyra-workspace-gallery">
         {mediaItems.length===0 ? <p className="empty-messages">Không có tệp tương ứng trong lịch sử đã tải.</p> : mediaItems.map(media => {
-          const url=resolveLocalMediaUrl(media.url, window.location.origin, Boolean(import.meta.env.DEV && import.meta.env.VITE_LYRA_LOCAL_MEDIA === '1'));
+          const url=resolveLocalMediaUrl(media.url, window.location.origin, false);
           return <article className="lyra-workspace-media-card" key={`${media.messageId}-${media.index}`}>
           {media.kind==='image'||media.kind==='gif' ? <img src={url} alt={media.name} loading="lazy" referrerPolicy="no-referrer"/> : <i className={`bi bi-${media.kind==='video'?'camera-video':media.kind==='audio'?'mic':'file-earmark-text'}`} aria-hidden="true"/>}
           <strong title={media.name}>{media.name}</strong><small>Gửi bởi {media.sender}</small>

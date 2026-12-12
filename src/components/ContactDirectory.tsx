@@ -1,3 +1,4 @@
+import {requestCall} from '../services/callEvents';
 import { useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import type { RootState } from "../store/store";
@@ -36,7 +37,7 @@ function DirectoryRows({ entries, isGroup, onOpenGroup, onOpenFriend, onCreateRo
             <strong>{entry.name}</strong>
             <span>{isGroup ? entry.detail : <><i className={`directory-presence ${entry.online === true ? "online" : ""}`}/>{entry.online === true ? "Đang hoạt động" : entry.online === false ? "Ngoại tuyến" : "Chưa xác minh trạng thái"}</>}</span>
           </span>
-          {!isGroup && <div className="directory-actions"><button title="Nhắn tin" aria-label="Nhắn tin" onClick={() => onOpenFriend?.(entry)}><i className="bi bi-chat-dots"/></button><button disabled title="Máy chủ chưa hỗ trợ gọi thoại" aria-label="Gọi thoại"><i className="bi bi-telephone"/></button><button disabled title="Máy chủ chưa hỗ trợ gọi video" aria-label="Gọi video"><i className="bi bi-camera-video"/></button></div>}
+          {!isGroup && <div className="directory-actions"><button title="Nhắn tin" aria-label="Nhắn tin" onClick={() => onOpenFriend?.(entry)}><i className="bi bi-chat-dots"/></button><button onClick={()=>requestCall(entry.id,"voice")} title="Gọi thoại" aria-label="Gọi thoại"><i className="bi bi-telephone"/></button><button onClick={()=>requestCall(entry.id,"video")} title="Gọi video" aria-label="Gọi video"><i className="bi bi-camera-video"/></button></div>}
           {isGroup && onOpenGroup && (
             <button type="button" className="directory-group-open" onClick={() => onOpenGroup(entry)}>
               <i className="bi bi-chat-dots" /> Mở nhóm

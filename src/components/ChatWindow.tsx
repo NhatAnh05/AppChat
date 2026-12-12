@@ -1,3 +1,4 @@
+import {requestCall} from '../services/callEvents';
 import { currentSessionSignal, isCurrentSession } from '../services/sessionScope.ts';
 import { useEffect, useRef, useState } from 'react'
 import { useDispatch, useSelector, useStore } from 'react-redux'
@@ -69,7 +70,7 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
     const [leaveBusy, setLeaveBusy] = useState(false)
     const [leaveConfirm, setLeaveConfirm] = useState(false)
     const [replyTo, setReplyTo] = useState<ReplyReference | null>(null)
-    const [callMode, setCallMode] = useState<"voice" | "video" | null>(null)
+
 
     const chatId = chat?.id;
     const chatKind = chat?.kind;
@@ -220,8 +221,8 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                     {chat.kind === 'people' && presenceError && <small role="status" title={presenceError} style={{color:'#b45309',fontSize:'11px'}}>Không kiểm tra được: {presenceError}</small>}
                 </div>
                 <div className="chat-header-actions">
-                    {chat.kind!=='group' && <><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => setCallMode("voice")}><i className="bi bi-telephone" /></button>
-                    <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" onClick={() => setCallMode("video")}><i className="bi bi-camera-video" /></button>
+                    {chat.kind!=='group' && <><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => requestCall(chat.id,"voice")}><i className="bi bi-telephone" /></button>
+                    <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" onClick={() => requestCall(chat.id,"video")}><i className="bi bi-camera-video" /></button>
                     </>}
                     <button type="button" className="chat-tools-trigger" title="Tìm kiếm và công cụ tin nhắn" aria-label="Tìm kiếm và công cụ tin nhắn" aria-expanded={toolsOpen} onClick={() => setToolsOpen(old => !old)}><i className="bi bi-search" /></button>
                     <button type="button" className="chat-circle-btn" title="Thông tin" aria-label="Thông tin" onClick={() => { void openDetails(); }}><i className="bi bi-info-circle" /></button>
@@ -243,14 +244,14 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                     <div className="conversation-info-banner"><h3><i className="bi bi-info-circle"/> Thông tin cuộc trò chuyện</h3><button type="button" className="lyra-icon-close" onClick={()=>setDetailOpen(false)} aria-label="Đóng"><i className="bi bi-x-lg"/></button></div>
                     <div className="conversation-info-profile"><div className="lyra-detail-avatar" style={{background:chat.avatarColor}}>{chat.avatar}{chat.online===true&&<span className="conversation-online-dot"/>}</div><h2>{chat.displayName??chat.name}</h2><span className="lyra-detail-status">{chat.online===true?'Đang hoạt động':chat.online===false?'Máy chủ báo ngoại tuyến':'Chưa rõ trạng thái'}</span></div>
                     <div className="conversation-info-actions">
-                      <button onClick={()=>{setDetailOpen(false);setCallMode('voice');}}><i className="bi bi-telephone"/>Gọi thoại</button>
-                      <button onClick={()=>{setDetailOpen(false);setCallMode('video');}}><i className="bi bi-camera-video"/>Gọi video</button>
+                      <button onClick={()=>{setDetailOpen(false);requestCall(chat.id,'voice');}}><i className="bi bi-telephone"/>Gọi thoại</button>
+                      <button onClick={()=>{setDetailOpen(false);requestCall(chat.id,'video');}}><i className="bi bi-camera-video"/>Gọi video</button>
                       <button disabled title="Chưa hỗ trợ ghim cuộc trò chuyện"><i className="bi bi-pin-angle"/>Ghim</button>
                       <button disabled title="Chưa hỗ trợ tắt thông báo riêng"><i className="bi bi-bell"/>Tắt thông báo</button>
                       <button onClick={()=>{setDetailOpen(false);setToolsOpen(true);}}><i className="bi bi-three-dots"/>Khác</button>
                     </div>
                     <div className="conversation-info-sections">
-                    <section className="conversation-info-media"><button className="conversation-info-row" onClick={()=>openDetailView('media')}><i className="bi bi-images"/><strong>Ảnh, video, tệp</strong><span>{detailMedia.length} mục</span><i className="bi bi-chevron-right"/></button><div className="conversation-info-thumbs">{detailMedia.filter(m=>m.kind==='image'||m.kind==='gif').slice(-3).map(m=><button key={`${m.messageId}-${m.index}`} onClick={()=>openDetailView('media')}><img alt={m.name} src={resolveLocalMediaUrl(m.url,window.location.origin,Boolean(import.meta.env.DEV&&import.meta.env.VITE_LYRA_LOCAL_MEDIA==='1'))} referrerPolicy="no-referrer"/></button>)}<button onClick={()=>openDetailView('media')}>+ Xem tất cả</button></div></section>
+                    <section className="conversation-info-media"><button className="conversation-info-row" onClick={()=>openDetailView('media')}><i className="bi bi-images"/><strong>Ảnh, video, tệp</strong><span>{detailMedia.length} mục</span><i className="bi bi-chevron-right"/></button><div className="conversation-info-thumbs">{detailMedia.filter(m=>m.kind==='image'||m.kind==='gif').slice(-3).map(m=><button key={`${m.messageId}-${m.index}`} onClick={()=>openDetailView('media')}><img alt={m.name} src={resolveLocalMediaUrl(m.url,window.location.origin,false)} referrerPolicy="no-referrer"/></button>)}<button onClick={()=>openDetailView('media')}>+ Xem tất cả</button></div></section>
                     <details><summary className="conversation-info-row"><i className="bi bi-link-45deg"/><strong>Liên kết đã chia sẻ</strong><span>{detailLinks.length} link</span><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content">{detailLinks.length?detailLinks.map(url=><a key={url} href={url} target="_blank" rel="noopener noreferrer">{url}</a>):'Chưa có liên kết trong lịch sử đã tải.'}</div></details>
                     <button className="conversation-info-row" onClick={()=>openDetailView('all')}><i className="bi bi-calendar3"/><strong>Lịch sử cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></button>
                     <details><summary className="conversation-info-row"><i className="bi bi-sliders"/><strong>Cài đặt cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content"><button disabled={!onToggleFavorite} onClick={onToggleFavorite}>{isFavorite?'Bỏ yêu thích':'Thêm vào yêu thích'}</button></div></details>
@@ -345,16 +346,6 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                     {chat.kind==='group'&&<button className="lyra-main-action" onClick={() => setDetailOpen(false)}><i className="bi bi-chat-dots" /> Quay lại trò chuyện</button>}
                 </section>
             </div>}
-            {callMode && <div className="lyra-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setCallMode(null) }}>
-                <section className="lyra-call-card" role="dialog" aria-modal="true" aria-label="Thông tin cuộc gọi">
-                    <button className="lyra-icon-close" onClick={() => setCallMode(null)} aria-label="Đóng"><i className="bi bi-x-lg" /></button>
-                    <div className="lyra-call-symbol"><i className={`bi bi-${callMode === "video" ? "camera-video" : "telephone"}`} /></div>
-                    <h2>{callMode === "video" ? "Gọi video" : "Gọi thoại"}</h2>
-                    <p>Cuộc gọi đến <strong>{chat.name}</strong> chưa thể bắt đầu. API hiện tại chưa cung cấp tín hiệu thiết lập cuộc gọi WebRTC.</p>
-                    <button className="lyra-main-action" onClick={() => setCallMode(null)}>Đã hiểu</button>
-                </section>
-            </div>}
-
             {favoriteMode && <div className="favorite-tabs"><button className={favoriteView==='all'?'active':''} onClick={()=>setFavoriteView('all')}><i className="bi bi-chat-dots"/> Cuộc trò chuyện</button>{chat.kind==='group'&&<button onClick={()=>{setGroupTab('members');void openDetails();}}><i className="bi bi-people"/> Thành viên</button>}<button className={favoriteView==='media'?'active':''} onClick={()=>setFavoriteView('media')}><i className="bi bi-paperclip"/> Tệp tin</button></div>}
             <MessageList
                 key={`history:${currentUserId}:${chat.id}`}

@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { localMediaRequestAllowed } from './scripts/local-media-policy.ts';
 
-const local = process.env.LYRA_LOCAL_MEDIA_MODE === '1' && /^[0-9a-f]{64}$/.test(process.env.LYRA_LOCAL_MEDIA_KEY || '');
+const local = false;
 const mediaPort = Number(process.env.MEDIA_PORT || 8787);
 if (!Number.isInteger(mediaPort) || mediaPort < 1 || mediaPort > 65535) throw new Error('MEDIA_PORT không hợp lệ.');
 export default defineConfig({

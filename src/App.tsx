@@ -1,3 +1,6 @@
+import CallOverlay from './components/CallOverlay';
+import {isCallPacket} from './services/callTransport';
+import {requestCall} from './services/callEvents';
 import { peopleChatService } from "./services/peopleChatService";
 import { makeControl } from "./services/messageInteractions";
 import { FavoriteDirectory } from "./components/FavoriteDirectory";
@@ -50,7 +53,7 @@ import { PRESENCE_REFRESH_MS } from "./services/chatRefreshPolicy.ts";
 import { logoutCurrentSession } from "./services/logoutService.ts";
 import { setContactOnline, clearOnlineStatuses, expireOnlineStatuses, recordContactIncoming } from "./features/contacts/contactsSlice";
 import { getConnectionState, subscribeConnectionState } from "./services/connectionHealth.ts";
-import { getChatUnread, getTotalUnreadForChats, markChatRead, markChatUnread, isManuallyUnread, readUnreadLedger, recordIncomingMessage,
+import { getChatUnread, getTotalUnreadForChats, markChatRead, isManuallyUnread, readUnreadLedger, recordIncomingMessage,
     reconcileUnreadMessages, saveUnreadLedger } from "./services/unreadNotifications.ts";
 
 function mapUserToContact(item: UserListItem, type: "friend" | "group"): ContactEntry {
@@ -119,6 +122,9 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const [logoutBusy, setLogoutBusy] = useState(false);
     const [apiLogOpen, setApiLogOpen] = useState(false);
     const [notificationsOpen, setNotificationsOpen] = useState(false);
+    const [archivedIds, setArchivedIds] = useState<string[]>(() => {try {const ids=JSON.parse(localStorage.getItem(`lyra-archive-${currentUserId}`)||'[]');return Array.isArray(ids)?ids.filter((id:unknown)=>typeof id==='string'):[];}catch{return [];}});
+    useEffect(()=>{try{localStorage.setItem(`lyra-archive-${currentUserId}`,JSON.stringify(archivedIds));}catch{console.warn('Không thể lưu trữ hội thoại trên thiết bị');}},[archivedIds,currentUserId]);
+    const toggleArchive=(id:string)=>setArchivedIds(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]);
     const [apiLogs, setApiLogs] = useState<ApiLogEntry[]>([]);
     const apiLogBuffer = useRef<ApiLogEntry[]>([]);
     const [connectionStatus, setConnectionStatus] = useState<WebSocketState>(websocketService.getStatus());
@@ -226,7 +232,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     useEffect(() => websocketService.on("SEND_CHAT", (message) => {
         if (!isCurrentSession(session) || !websocketService.isAuthenticated() || message.status === "error") return;
         const data=parseServerChatMessage(message.data);
-        if(!data)return;
+        if(!data||isCallPacket(data.mes))return;
         if(data.name.trim().toLowerCase()===currentUserId.trim().toLowerCase())return;
         if(data.type===1) {
             const group=store.getState().contacts.groups.find(entry=>sameGroupName(entry.id,data.to));
@@ -395,7 +401,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             const plan=reconnectHistoryPlan(items,before,Object.keys(store.getState().messages.historyByChat),selectedForSync.current);
             const snapshot=new Map(items.map(item=>[activityKey(item),item.actionTime]));
             // Preserve previous actionTime on failed or skipped sync so the next reconnect retries.
-            lastActivitySnapshot.current=before?new Map(before):snapshot;
+            lastActivitySnapshot.current=new Map(before ?? []);
             for(const target of plan) {
                 if(!active())return;
                 if(isHistoryUnsupported(target.kind,target.username))continue;
@@ -408,7 +414,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 for(let page=1;page<=10&&active();page++) {
                     const result=await dispatch(target.kind==='room'?fetchRoomChatHistory({...args,page}):fetchPeopleChatHistory({...args,page}));
                     if(!active())return;
-                    if(result.meta.requestStatus!=='fulfilled'){failed=true;break;}
+                    if(result.meta.requestStatus!=='fulfilled'){failed=!('condition' in result.meta && result.meta.condition);break;}
                     const rows=(result.payload as {messages:{id:string}[]}).messages;
                     if(rows.length<50||known.size===0||rows.some(row=>known.has(row.id))) {ok=true;break;}
                 }
@@ -416,7 +422,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 if(ok&&snapshot.has(key))lastActivitySnapshot.current?.set(key,snapshot.get(key)!);
                 // Avoid a reconnect cascade if the uncorrelated response channel timed out.
                 if(failed)return;
-                if(!ok && active())dispatch(setContactsError(`Lịch sử ${target.username} chưa đồng bộ hết sau 10 trang. Hãy tải thêm hoặc làm mới hội thoại.`));
+                if(!ok && known.size>0 && active())dispatch(setContactsError(`Lịch sử ${target.username} chưa đồng bộ hết sau 10 trang. Hãy tải thêm hoặc làm mới hội thoại.`));
             }
         };
         void synchronize().catch(error=>{if(active())dispatch(setContactsError(error instanceof Error?error.message:"Không đồng bộ được lịch sử."));});
@@ -438,27 +444,23 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         return chats.map(chat => {
             const latestMessage = latestByChat.get(chat.id.toLowerCase());
             const preview = latestMessage ? mediaMessagePreview(visibleMessageContent(latestMessage.content)) : '';
+            const history = historyByChat[chat.id];
             return {
                 ...chat,
                 unreadCount: getChatUnread(unreadLedger, chat.id),
                 manuallyUnread: isManuallyUnread(unreadLedger,chat.id),
-                lastMessage: latestMessage ? `${latestMessage.senderId.toLowerCase() === currentUserId.toLowerCase() ? "Bạn: " : ""}${preview}` : '',
+                lastMessage: latestMessage ? `${latestMessage.senderId.toLowerCase() === currentUserId.toLowerCase() ? "Bạn: " : ""}${preview}` : history?.error ? "Không tải được tin nhắn" : history?.loadedPages.includes(1) ? "Chưa có tin nhắn" : history?.loading ? "Đang tải tin nhắn…" : "Chưa tải tin nhắn",
                 time: latestMessage ? formatChatTime(latestMessage.createdAt) : (chat.actionTime&&Number.isFinite(parseChatTime(chat.actionTime))?formatChatTime(chat.actionTime):''),
                 lastActivity: Math.max((latestMessage?parseChatTime(latestMessage.orderAt??latestMessage.createdAt):0)||0,parseChatTime(chat.actionTime??'')||0),
             };
         }).sort((a,b) => b.lastActivity - a.lastActivity);
-    }, [chats, messages, currentUserId, unreadLedger,messagePreferences]);
+    }, [chats, messages, currentUserId, unreadLedger,messagePreferences,historyByChat]);
 
     const filteredChats = useMemo(() => presentedChats.filter(chat =>
-        [chat.name,chat.displayName??chat.name].some(name=>name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [presentedChats, query]);
+        !archivedIds.includes(chat.id) && [chat.name,chat.displayName??chat.name].some(name=>name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [presentedChats, query, archivedIds]);
 
     const unreadChats = useMemo(() => presentedChats.filter(chat => (chat.unreadCount ?? 0) > 0 || chat.manuallyUnread), [presentedChats]);
     const unreadTotal = getTotalUnreadForChats(unreadLedger, chats.map(chat => chat.id));
-    const markConversationUnread=(chat:Chat)=>{
-        if(!isCurrentSession(session))return;
-        if(selectedChat?.id===chat.id)setSelectedChat(null);
-        setUnreadLedger(previous=>markChatUnread(previous,chat.id));
-    };
     const openConversation = (chat: Chat, keepFavorite = false) => {
         setPresenceError(null);
         setSelectedChat(chat);
@@ -694,10 +696,11 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
 
     return (
         <main className={`app-shell lyra-workspace ${selectedChat ? "lyra-chat-selected" : ""} ${activeSection === "Tin nhắn" ? "lyra-messages-view" : ""} ${theme === "dark" ? "theme-dark" : ""} ${activeSection === "Danh bạ" ? "contacts-view" : ""} ${activeSection === "Yêu thích" ? "lyra-favorites-view lyra-messages-view" : ""} ${activeSection === "Thư mục" ? "lyra-folders-view" : ""}`}>
-            <Sidebar unreadCount={unreadTotal} activeSection={activeSection} onSectionChange={(section) => {setSettingsOpen(false);setActiveSection(section); if(section !== "Cài đặt")setSelectedChat(null);}} settingsOpen={settingsOpen}
+            <CallOverlay key={currentUserId} username={currentUserId}/>
+            <Sidebar unreadCount={unreadTotal} activeSection={notificationsOpen ? "Thông báo" : activeSection} onSectionChange={(section) => {if(section === "Thông báo"){setNotificationsOpen(true);return;}setNotificationsOpen(false);setSettingsOpen(false);setActiveSection(section); if(section !== "Cài đặt")setSelectedChat(null);}} settingsOpen={settingsOpen}
                      onSettingsToggle={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}} onLogout={handleLogout}/>
 
-            {activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={setTheme} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
+            {activeSection === "Lưu trữ" ? <section className="lyra-archive-page"><header><h1><i className="bi bi-archive"/> Lưu trữ</h1><p>Quản lý cuộc trò chuyện đã ẩn trên thiết bị này.</p></header><h2>Đã lưu trữ ({presentedChats.filter(c=>archivedIds.includes(c.id)).length})</h2>{presentedChats.filter(c=>archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Bỏ lưu trữ</button></div>)}{!presentedChats.some(c=>archivedIds.includes(c.id))&&<p>Chưa có cuộc trò chuyện lưu trữ.</p>}<h2>Cuộc trò chuyện hiện tại</h2>{presentedChats.filter(c=>!archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Lưu trữ</button></div>)}</section> : activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={setTheme} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
                 onRefresh={() => { void refreshUserList(); }}
                 onCreateRoom={() => openCompose("group")}
                 onJoinRoom={() => openCompose("join")}
@@ -710,7 +713,6 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     chats={activeSection === "Nhóm" ? filteredChats.filter(chat => chat.kind === "group") : activeSection === "Yêu thích" ? filteredChats.filter(chat => pinnedIds.includes(chat.id)) : activeSection === "Cuộc gọi" ? [] : filteredChats}
                     selectedId={selectedChat?.id}
                     onSelect={chat=>openConversation(chat)}
-                    onMarkUnread={markConversationUnread}
                     query={query}
                     onQueryChange={setQuery}
                     onSearchUser={handleSearchUser}
@@ -720,7 +722,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     onCompose={() => openCompose(activeSection === "Nhóm" ? "group" : "people")}
                 />}
                 <section className="conversation-panel" aria-label="Nội dung cuộc trò chuyện">
-                    {activeSection === "Cuộc gọi" ? <div className="lyra-call-empty"><span className="lyra-section-art"><i className="bi bi-telephone-fill"/></span><h2>Chưa có cuộc gọi nào</h2><p>Lịch sử cuộc gọi, cuộc gọi nhỡ và cuộc gọi đã thực hiện sẽ hiển thị tại đây khi có dữ liệu.</p><div className="lyra-section-actions"><button className="directory-primary" disabled title="Chưa có API signaling"><i className="bi bi-telephone"/> Gọi thoại mới</button><button className="directory-filter" disabled title="Chưa có API signaling"><i className="bi bi-camera-video"/> Gọi video mới</button></div></div>
+                    {activeSection === "Cuộc gọi" ? <div className="lyra-call-empty"><span className="lyra-section-art"><i className="bi bi-telephone-fill"/></span><h2>Chưa có cuộc gọi nào</h2><p>Lịch sử cuộc gọi, cuộc gọi nhỡ và cuộc gọi đã thực hiện sẽ hiển thị tại đây khi có dữ liệu.</p><div className="lyra-section-actions"><button className="directory-primary" onClick={()=>{const to=window.prompt("Tên tài khoản cần gọi");if(to?.trim())requestCall(to.trim(),"voice");}}><i className="bi bi-telephone"/> Gọi thoại mới</button><button className="directory-filter" onClick={()=>{const to=window.prompt("Tên tài khoản cần gọi");if(to?.trim())requestCall(to.trim(),"video");}}><i className="bi bi-camera-video"/> Gọi video mới</button></div></div>
                         : activeSection === "Nhóm" && !selectedChat ? <GroupDashboard
                             groups={groups}
                             groupAliases={groupAliases}

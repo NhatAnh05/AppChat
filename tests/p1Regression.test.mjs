@@ -68,7 +68,7 @@ test('P1.08: online response with mismatched identity is ignored; valid boolean 
 });
 test('P1.10: reconnect plan prioritizes active chat, cached chats and changed actionTime, skips untouched chats',()=>{
  const items=[{name:'Bob',type:0,actionTime:'new'},{name:'Team',type:1,actionTime:'old'},{name:'Carol',type:0,actionTime:'old'},{name:'Dan',type:0,actionTime:'new'}];const before=new Map([['0:bob','old'],['1:team','old'],['0:carol','old'],['0:dan','old']]);const active={id:'Dan',name:'Dan',kind:'people'};
- assert.deepEqual(reconnectHistoryPlan(items,before,['bob','room:Team'],active).map(x=>x.chatId),['Dan','bob','room:Team']);assert.deepEqual(reconnectHistoryPlan(items,null,[],null),[]);
+ assert.deepEqual(reconnectHistoryPlan(items,before,['bob','room:Team'],active).map(x=>x.chatId),['Dan','bob','room:Team']);assert.deepEqual(reconnectHistoryPlan(items,null,[],null).map(x=>x.chatId),['Bob','room:Team','Carol','Dan']);
 });
 test('P1.11: pending and failed sends preserved without manufacturing ACK',()=>{
  const pending=msg('local:1',{sendStatus:'pending'}),failed=msg('local:2',{sendStatus:'failed'});const merged=mergeChatHistory([pending,failed],[msg('1')]);assert.equal(merged.length,3);assert.equal(merged.find(m=>m.id==='local:1').sendStatus,'pending');assert.equal(merged.find(m=>m.id==='local:2').sendStatus,'failed');

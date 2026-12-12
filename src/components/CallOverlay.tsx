@@ -1,3 +1,5 @@
+import {sendCallPacket,subscribeCallPackets} from '../services/callTransport';
+import {websocketService} from '../services/websocket';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {CallMode,CallRequest} from '../services/callEvents';
 
@@ -9,11 +11,11 @@ const mediaError = (err:unknown) => err instanceof Error ? err.message : 'Không
 
 export default function CallOverlay({username}:{username:string}) {
   const [state,setState]=useState<State>(idle);
-  const [connected,setConnected]=useState(false);
+
   const [muted,setMuted]=useState(false);
   const [cameraOff,setCameraOff]=useState(false);
   const [mediaReady,setMediaReady]=useState(false);
-  const ws=useRef<WebSocket|null>(null);
+
   const pc=useRef<RTCPeerConnection|null>(null);
   const local=useRef<MediaStream|null>(null);
   const remote=useRef<MediaStream|null>(null);
@@ -23,13 +25,13 @@ export default function CallOverlay({username}:{username:string}) {
   const current=useRef<State>(idle);
   const pendingIce=useRef<RTCIceCandidateInit[]>([]);
   const ready=useRef(false);
-  const reconnect=useRef<ReturnType<typeof setTimeout>|null>(null);
+
   const ringingTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);
   const mediaPermissionTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const mounted=useRef(true);
 
   const update=(next:State)=>{current.current=next;setState(next);};
-  const signal=(data:Record<string,unknown>)=>{if(ws.current?.readyState===WebSocket.OPEN)ws.current.send(JSON.stringify(data));};
+  const signal=(data:Record<string,unknown>)=>{const to=typeof data.to==='string'?data.to:current.current.peer; if(to&&websocketService.isAuthenticated())try{sendCallPacket(to,data);}catch{/* connection status handles disconnect */}};
   const stopMedia=()=>{
     pc.current?.close(); pc.current=null;
     local.current?.getTracks().forEach(t=>t.stop());local.current=null;
@@ -92,15 +94,15 @@ export default function CallOverlay({username}:{username:string}) {
     const active=current.current;
     if(msg.type==='error'){if(active.status!=='idle')fail(msg.message||'Không thể thiết lập cuộc gọi.');else update({...idle,error:msg.message});return;}
     if(msg.type==='incoming' && msg.callId && msg.from && msg.mode){
-      if(active.status!=='idle'){signal({type:'reject',callId:msg.callId});return;}
-      update({status:'incoming',callId:msg.callId,peer:msg.from,mode:msg.mode});return;
+      if(active.status!=='idle'){signal({type:'reject',callId:msg.callId,to:msg.from});return;}
+      update({status:'incoming',callId:msg.callId,peer:msg.from,mode:msg.mode});ringingTimeout.current=setTimeout(()=>{if(current.current.callId===msg.callId&&current.current.status==='incoming')end(false);},45000);return;
     }
     if(msg.type==='ringing' && active.status==='ringing' && msg.callId){
       update({...active,callId:msg.callId});
       ringingTimeout.current=setTimeout(()=>{if(current.current.callId===msg.callId)fail('Không có người nhận cuộc gọi.');},45000);
       return;
     }
-    if(!msg.callId || active.callId!==msg.callId)return;
+    if(!msg.callId || active.callId!==msg.callId || msg.from?.toLowerCase()!==active.peer?.toLowerCase())return;
     try{
       if(msg.type==='reject'){end(false);update({...idle,error:'Người nhận đã từ chối cuộc gọi.'});}
       else if(msg.type==='hangup'){end(false);update({...idle,error:'Cuộc gọi đã kết thúc.'});}
@@ -135,32 +137,20 @@ export default function CallOverlay({username}:{username:string}) {
   useLayoutEffect(()=>{onSignalRef.current=onSignal;});
   useEffect(()=>{
     mounted.current=true; ready.current=false;
-    const connect=()=>{
-      if(!mounted.current)return;
-      const protocol=location.protocol==='https:'?'wss:':'ws:';
-      const socket=new WebSocket(`${protocol}//${location.host}/api/calls/ws?user=${encodeURIComponent(username)}`);
-      ws.current=socket;
-      socket.onopen=()=>{if(ws.current===socket){ready.current=true;setConnected(true);}};
-      socket.onmessage=e=>{if(ws.current!==socket || !mounted.current)return;try{void onSignalRef.current(JSON.parse(String(e.data)) as Signal);}catch{/* malformed */}};
-      socket.onclose=()=>{
-        if(ws.current!==socket)return;
-        ready.current=false;setConnected(false);
-        if(current.current.status!=='idle'){stopMedia();update({...idle,error:'Đã mất kết nối máy chủ cuộc gọi.'});}
-        if(mounted.current)reconnect.current=setTimeout(connect,3000);
-      };
-      socket.onerror=()=>{};
-    };
-    connect();
-    return()=>{mounted.current=false;if(reconnect.current)clearTimeout(reconnect.current);if(ringingTimeout.current)clearTimeout(ringingTimeout.current);ws.current?.close();ws.current=null;stopMedia();};
+    const sync=()=>{ready.current=websocketService.isAuthenticated();if(!ready.current&&current.current.status!=='idle'){stopMedia();update({...idle,error:'Đã mất kết nối máy chủ.'});}};
+    sync();const offStatus=websocketService.onStatus(sync);
+    const off=subscribeCallPackets(username,p=>{void onSignalRef.current(p as Signal);});
+    return()=>{mounted.current=false;off();offStatus();stopMedia();current.current=idle;};
   },[username]);
   useEffect(()=>{
     const onStart=(evt:Event)=>{
       const {to,mode}=(evt as CustomEvent<CallRequest>).detail;
-      if(!ready.current){update({...idle,error:'Chưa kết nối máy chủ cuộc gọi. Hãy chạy npm run dev:full.'});return;}
+      if(!websocketService.isAuthenticated()){update({...idle,error:'Chưa kết nối máy chủ giảng viên.'});return;}
       if(current.current.status!=='idle'){update({...current.current,error:'Bạn đang có một cuộc gọi.'});return;}
       if(to===username){update({...idle,error:'Không thể tự gọi cho chính mình.'});return;}
-      update({status:'ringing',peer:to,mode});
-      signal({type:'invite',to,mode});
+      const callId=crypto.randomUUID();update({status:'ringing',peer:to,mode,callId});
+      signal({type:'invite',to,mode,callId});
+      ringingTimeout.current=setTimeout(()=>{if(current.current.callId===callId)fail('Không có người nhận cuộc gọi.');},45000);
     };
     window.addEventListener('lyra:start-call',onStart);
     return()=>window.removeEventListener('lyra:start-call',onStart);
@@ -168,7 +158,7 @@ export default function CallOverlay({username}:{username:string}) {
   const accept=async()=>{
     const active=current.current;
     if(active.status!=='incoming'||!active.callId||!active.mode)return;
-    update({...active,status:'permission',permissionFor:'self'});
+    if(ringingTimeout.current)clearTimeout(ringingTimeout.current);update({...active,status:'permission',permissionFor:'self'});
     signal({type:'preparing',callId:active.callId});
     try {await createPeer(active.mode,active.callId);if(current.current.callId===active.callId){update({...current.current,status:'connecting'});signal({type:'accept',callId:active.callId});}}
     catch(err){fail(mediaError(err));}
@@ -189,6 +179,6 @@ export default function CallOverlay({username}:{username:string}) {
       </section>
     </div>}
     {state.error && state.status==='idle' && <div className="lyra-call-toast" role="alert"><span>{state.error}</span><button onClick={()=>update(idle)} aria-label="Đóng thông báo"><i className="bi bi-x"/></button></div>}
-    {!connected && <span className="lyra-call-connection" title="Signaling server chưa kết nối">Cuộc gọi chưa kết nối</span>}
+
   </>;
 }

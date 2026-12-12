@@ -19,6 +19,8 @@ const navItems = [
   { label: 'Cuộc gọi', icon: 'phone', section: 'Cuộc gọi' },
   { label: 'Thư mục', icon: 'folder', section: 'Thư mục' },
   { label: 'Yêu thích', icon: 'star', section: 'Yêu thích' },
+  { label: 'Lưu trữ', icon: 'archive', section: 'Lưu trữ' },
+  { label: 'Thông báo', icon: 'bell', section: 'Thông báo' },
   { label: 'Cài đặt', icon: 'settings', section: 'Cài đặt' },
 ];
 
@@ -28,6 +30,8 @@ function NavIcon({ name }: { name: string }) {
   if (name === 'group') return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 15a5 5 0 0 1 4 5"/></svg>;
   if (name === 'phone') return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h4l2 5-2.6 2.3a15 15 0 0 0 4.3 4.3L16 12l5 2v4a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3Z"/></svg>;
   if (name === 'folder') return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h7l2 3h9v11H3V6Z"/><path d="M17 12v6m-3-3h6"/></svg>;
+  if (name === 'archive') return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/></svg>;
+  if (name === 'bell') return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>;
   if (name === 'star') return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>;
   return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="m19.4 15 .1.1a1.7 1.7 0 1 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 1 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 1 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 1 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 1 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V2a1.7 1.7 0 1 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 1 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 1 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2 2.9Z" /></svg>;
 }
@@ -88,7 +92,7 @@ export function Sidebar({ activeSection, unreadCount, onSectionChange, settingsO
       <div className="profile-copy" style={{display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", flex: 1, minWidth: 0}}>
         <button type="button" className="lyra-profile-name-button" onClick={onSettingsToggle} title="Xem cài đặt cá nhân">
           <strong>{displayName}</strong>
-          <span>{connectionStatus === "CONNECTED" ? "Online" : connectionStatus === "CONNECTING" ? "Đang kết nối..." : "Ngoại tuyến"}
+          <span>{connectionStatus === "CONNECTED" ? "Trực tuyến" : connectionStatus === "CONNECTING" ? "Đang kết nối..." : "Ngoại tuyến"}
           </span>
         </button>
 

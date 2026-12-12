@@ -7,7 +7,7 @@
 1. Giải nén dự án, mở **thư mục chứa `package.json`** bằng WebStorm.
 2. Cài Node.js 22.12+ (khuyên dùng Node 22 LTS) và kiểm tra `node -v`, `npm -v`.
 3. Trong Terminal chạy `npm ci` để cài theo `package-lock.json`.
-4. Chạy `npm run dev:full` (Vite frontend + media server).
+4. Chạy `npm run dev` (Vite frontend kết nối trực tiếp API giảng viên).
 5. Mở `http://localhost:5173/chat` (nếu Vite hiển thị cổng khác, dùng cổng được in ra).
 
 Các lệnh khác:
@@ -24,7 +24,7 @@ Các lệnh khác:
 
 ## API và phiên đăng nhập
 
-- WebSocket mặc định: `wss://chat.longapp.io.vn/chat/chat`; có thể đổi qua `VITE_CHAT_WS_URL`.
+- WebSocket mặc định: `wss://chat.longapp.io.vn/chat/chat`; cố định trong source.
 - Lịch sử chat 1-1 gửi `GET_PEOPLE_CHAT_MES`; lịch sử nhóm gửi `GET_ROOM_CHAT_MES` theo `chat_API.xlsx`. `CHAT_PEOPLE_GET_MES` chỉ được giữ làm event tương thích dự phòng cho máy chủ dùng giao thức cũ.
 - Không có request ID cho lịch sử hoặc ACK gửi tin. Các yêu cầu được tuần tự hóa để hạn chế ghép nhầm, nhưng phản hồi muộn từ server vẫn là giới hạn giao thức.
 - Mã `RE_LOGIN_CODE` được lưu trong `sessionStorage` theo tab, không còn lưu trong Redux hoặc `localStorage`. Frontend vẫn có nguy cơ XSS; khi triển khai công khai cần chính sách CSP và kiểm tra an toàn phụ thuộc.
@@ -63,5 +63,5 @@ Xem hướng dẫn thử nghiệm và giới hạn: [docs/GIAI_DOAN_2_TIEN_ICH_T
 
 Xem [`docs/GIAI_DOAN_3_4_5_KHAC_PHUC.md`](docs/GIAI_DOAN_3_4_5_KHAC_PHUC.md) để biết các thay đổi, hướng dẫn chạy WebStorm và checklist test với hai tài khoản. Khi server báo `ACTION_NOT_EXIT`, frontend chỉ thử một tên event lịch sử dự phòng và dừng thử tự động nếu không hỗ trợ; chức năng lịch sử vẫn phụ thuộc máy chủ.
 
-## Hai chế độ chạy
-Xem [hướng dẫn Dual Mode](docs/DUAL-MODE.md).
+## Chế độ Server Only
+Không còn Local Demo hoặc SQLite. `npm run dev:teacher` là bí danh của `npm run dev`. `npm run dev:full` chỉ dành cho gateway media riêng đã cấu hình, không chạy backend chat. Dữ liệu demo cũ không được chuyển lên server.

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { resolveLocalMediaUrl, type LyraMedia } from '../services/mediaMessage';
 import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '../services/sessionScope.ts';
 
-function mediaUrl(item:LyraMedia) {return resolveLocalMediaUrl(item.url,window.location.origin,Boolean(import.meta.env.DEV&&import.meta.env.VITE_LYRA_LOCAL_MEDIA==='1'));}
+function mediaUrl(item:LyraMedia) {return resolveLocalMediaUrl(item.url,window.location.origin,false);}
 export default function MediaViewer({items,initialIndex,onClose}:{items:LyraMedia[];initialIndex:number;onClose:()=>void}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const stage=useRef<HTMLDivElement>(null);

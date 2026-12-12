@@ -84,14 +84,14 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
           </div>
           {edited&&!recalled&&<small className="message-time">Đã chỉnh sửa</small>}
           {preview&&<a className="lyra-link-card" href={preview} target="_blank" rel="noopener noreferrer"> <i className="bi bi-link-45deg"/> {preview}</a>}
-          <div className="lyra-message-actions" role="group" aria-label="Thao tác tin nhắn" onKeyDown={e=>{if(e.key==='Escape'){setMoreOpen(false);setPickerOpen(false);}}}>
+          <div className={`lyra-message-actions${pickerOpen || moreOpen ? " is-open" : ""}`} role="group" aria-label="Thao tác tin nhắn" onKeyDown={e=>{if(e.key==='Escape'){setMoreOpen(false);setPickerOpen(false);}}}>
             <div className="lyra-react-anchor">
               <button type="button" disabled={!stableId} onClick={() => { setMoreOpen(false); setPickerOpen(v => !v); }} title="Thả cảm xúc" aria-label="Thả cảm xúc"><i className="bi bi-emoji-smile" /></button>
               {pickerOpen && <div className="lyra-react-picker" role="group" aria-label="Chọn cảm xúc">
                 {REACTIONS.map(emoji => <button key={emoji} type="button" className={currentReactions.includes(emoji) ? "is-active" : ""} title={currentReactions.includes(emoji) ? "Gỡ cảm xúc" : `Thêm ${emoji}`}
                   onClick={() => { onReaction?.(emoji); setPickerOpen(false); }}>{emoji}</button>)}
               </div>}
-  
+            </div>
             <button type="button" disabled={!stableId} onClick={onReply} title="Trả lời tin nhắn" aria-label="Trả lời tin nhắn"><i className="bi bi-reply" /></button>
             <button type="button" disabled={message.id.startsWith('unverified:backup:')||message.sendStatus==='pending'||message.sendStatus==='unconfirmed'||message.sendStatus==='failed'} onClick={onForward} title="Chuyển tiếp tin nhắn" aria-label="Chuyển tiếp tin nhắn"><i className="bi bi-forward" /></button>
             {onPin&&<button type="button" title={pinned?"Bỏ ghim ở phía bạn":"Ghim ở phía bạn"} aria-label={pinned?"Bỏ ghim ở phía bạn":"Ghim ở phía bạn"} onClick={onPin}><i className={`bi bi-pin-angle${pinned?"-fill":""}`}/></button>}
@@ -106,7 +106,6 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
                 <button type="button" onClick={()=>{void navigator.clipboard.writeText(displayContent).catch(()=>window.alert('Không thể sao chép tin nhắn.'));}}><i className="bi bi-copy"/> Sao chép</button>
               </div>}
             </div>
-          </div>
           </div>
           </div>
           {message.id.startsWith("unverified:backup:") && <small className="message-time">Bản sao cục bộ · chưa xác minh</small>}

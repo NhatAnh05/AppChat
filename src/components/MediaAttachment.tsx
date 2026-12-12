@@ -20,7 +20,7 @@ export default function MediaAttachment({media,thumbnail=false,onOpen}:{media:Ly
   const [attempt,setAttempt]=useState(0);
   const [downloadBusy,setDownloadBusy]=useState(false);
   const [downloadError,setDownloadError]=useState('');
-  const url = resolveLocalMediaUrl(media.url, window.location.origin, Boolean(import.meta.env.DEV && import.meta.env.VITE_LYRA_LOCAL_MEDIA === '1'));
+  const url = resolveLocalMediaUrl(media.url, window.location.origin, false);
   const ownMedia=new URL(url).origin===window.location.origin && new URL(url).pathname.startsWith('/api/media/');
   const download=async()=>{
     if(downloadBusy)return;

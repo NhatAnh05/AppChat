@@ -172,7 +172,7 @@ export const peopleChatService = {
     }
 
     const messages = validateMessages(response.data);
-    return messages.slice(0, 50).map((message) => mapMessage(message, username));
+    return messages.slice(0, 50).filter(message=>!message.mes.startsWith("LYRA_CALL_V1:")).map((message) => mapMessage(message, username));
   },
 
   async sendMessage(

@@ -11,8 +11,7 @@ function mediaEndpoint(user: string, target: string, isGroup: boolean): string {
   const scope = isGroup ? ['room', normalized[1]] : ['people', ...normalized.sort()];
   const bytes = new TextEncoder().encode(JSON.stringify(scope));
   const encoded = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const local = import.meta.env.DEV && import.meta.env.VITE_LYRA_LOCAL_MEDIA === '1';
-  return `/api/media/${local ? 'local/' : ''}files/${encoded}`;
+  return `/api/media/files/${encoded}`;
 }
 const fileTypes: Record<string,string> = {
   png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',avif:'image/avif',
@@ -56,7 +55,7 @@ export async function uploadMedia(file: File, kind: LyraMediaKind, user: string,
   } catch {
     assertCurrentSession(session);
     if(signal.aborted)throw new Error("Đã hủy tải lên.");
-    throw new Error("Không kết nối được máy chủ lưu tệp. Nếu thử trên máy này, chạy npm run dev:full -- --local-media.");
+    throw new Error("Không kết nối được máy chủ lưu tệp. Kiểm tra cấu hình gateway media.");
   }
   const body: unknown = await response.json().catch(() => null);
   assertCurrentSession(session);
@@ -65,7 +64,7 @@ export async function uploadMedia(file: File, kind: LyraMediaKind, user: string,
   if (!response.ok || !data.path) {
     if (response.status === 401 || response.status === 403 || response.status === 503) throw new Error(data.error || "Chưa có phiên xác thực media hoặc cổng phân quyền chưa được cấu hình.");
     if (response.status === 404 || response.status === 502) {
-      throw new Error(`Máy chủ lưu tệp không khả dụng (HTTP ${response.status}). Kiểm tra tiến trình media và Vite; thử local bằng npm run dev:full -- --local-media.`);
+      throw new Error(`Máy chủ lưu tệp không khả dụng (HTTP ${response.status}). Kiểm tra tiến trình media và Vite.`);
     }
     throw new Error(data.error || `Tải tệp thất bại (HTTP ${response.status}).`);
   }

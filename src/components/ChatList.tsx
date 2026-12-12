@@ -7,7 +7,6 @@ type ChatListProps = {
   chats: Chat[];
   selectedId?: string;
   onSelect: (chat: Chat) => void;
-  onMarkUnread?: (chat:Chat)=>void;
   query: string;
   onQueryChange: (query: string) => void;
   onSearchUser: (username: string) => void;
@@ -23,7 +22,7 @@ type SearchResult = {
   error: string;
 };
 
-export function ChatList({chats, selectedId, onSelect, onMarkUnread, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false, groupRole}: ChatListProps) {
+export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false, groupRole}: ChatListProps) {
   const [groupFilter,setGroupFilter]=useState("all");
   const [groupSort,setGroupSort]=useState(false);
   const [filter, setFilter] = useState<"all" | "people" | "group" | "unread">("all");
@@ -163,7 +162,6 @@ export function ChatList({chats, selectedId, onSelect, onMarkUnread, query, onQu
                   chat={chat}
                   selected={chat.id === selectedId}
                   onSelect={onSelect}
-                  onMarkUnread={onMarkUnread}
               />
           ))}
 
