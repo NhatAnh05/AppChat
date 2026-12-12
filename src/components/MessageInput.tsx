@@ -14,7 +14,7 @@ import { roomNameFromChatId } from "../services/roomChatProtocol.ts";
 import { MAX_MEDIA_ATTACHMENTS, makeMediaMessage } from "../services/mediaMessages.ts";
 import { uploadMedia } from "../services/mediaUpload";
 import { type LyraMediaKind } from "../services/mediaMessage";
-import { makeControl, makeReply, type ReplyReference } from "../services/messageInteractions";
+import { makeControl, makeReply, makeExpiring, type ReplyReference } from "../services/messageInteractions";
 import type { AppDispatch, RootState } from "../store/store";
 import { hasLinkedServerHistory } from "../services/chatHistoryReconciliation.ts";
 import { useVoiceRecorder } from "../services/useVoiceRecorder.ts";
@@ -40,6 +40,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
   const [groupDraft,setGroupDraft]=useState<'poll'|'announcement'|null>(null);
   const [question,setQuestion]=useState('');
   const [options,setOptions]=useState('');
+  const [expiry,setExpiry]=useState(0);
   const [sending, setSending] = useState(false);
   const [inputError, setInputError] = useState('');
   const [uncertainId, setUncertainId] = useState<string | null>(null);
@@ -150,21 +151,22 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
           if(clearInput || replyTo)onCancelReply?.();
           const args={username:isGroup?roomNameFromChatId(chatId):chatId,chatId,page:1,force:true};
           if (!isHistoryUnsupported(isGroup?'room':'people',args.username)) void dispatch(isGroup?fetchRoomChatHistory(args):fetchPeopleChatHistory(args));
-        } else if (clearInput) setContent(previous => previous || content);
+        } // Failed content remains in its retryable bubble, not duplicated in composer.
       }
       throw error;
     } finally { sendBusyRef.current=false; setSending(false); }
   };
 
   const lastTyping=useRef(0);
-  const notifyTyping=()=>{if(isGroup||sendBusyRef.current||Date.now()-lastTyping.current<5000)return;lastTyping.current=Date.now();void peopleChatService.sendMessage(currentUserId,chatId,makeControl('typing',''),messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});};
+  const notifyTyping=()=>{if(isGroup||!isCurrentSession(workspaceSession)||document.visibilityState!=='visible'||sendBusyRef.current||Date.now()-lastTyping.current<4000)return;lastTyping.current=Date.now();void peopleChatService.sendMessage(currentUserId,chatId,makeControl('typing',''),messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});};
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (mediaDraft || cameraOpen || sendBusyRef.current || voice.phase!=="idle" || voice.file) return;
     setUncertainId(null);
     setInputError('');
     const value=content.trim()?content:quickEmoji;
-    try { await sendContent(replyTo ? makeReply(value, replyTo) : value, true); }
+    if(expiry&&replyTo){setInputError("Tin tự biến mất chưa hỗ trợ trả lời tin nhắn.");return;}
+    try { await sendContent(expiry&&!isGroup ? makeExpiring(value,expiry) : replyTo ? makeReply(value, replyTo) : value, true); setExpiry(0); }
     catch (error) { setInputError(error instanceof Error ? error.message : "Không gửi được tin nhắn."); }
   };
 
@@ -245,6 +247,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
           <button type="button" disabled={uploading||sending||cameraOpen} onClick={voice.cancel}>Hủy</button>
         </div>}
         <input ref={fileInputRef} type="file" hidden onChange={e => void handleMediaFiles(Array.from(e.target.files ?? []))} />
+        {expiry>0&&!isGroup&&<select aria-label="Thời hạn tin nhắn" value={expiry} onChange={e=>setExpiry(Number(e.target.value))}><option value={0}>Tắt tự ẩn</option><option value={30}>30 giây</option><option value={60}>1 phút</option><option value={300}>5 phút</option><option value={3600}>1 giờ</option></select>}
         <div className="media-attach-anchor" ref={mediaMenuRef}>
           <button
               type="button"
@@ -260,6 +263,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
           </button>
           {mediaMenuOpen && (
               <div className="media-attach-menu" role="menu" aria-label="Chọn loại tệp đính kèm">
+                {!isGroup&&<button type="button" onClick={()=>{setExpiry(60);setMediaMenuOpen(false);}}><i className="bi bi-hourglass"/> Tin nhắn tự biến mất</button>}
                 {isGroup&&<><button type="button" role="menuitem" onClick={()=>{setContent(old=>`${old}${old?' ':''}@all `);setMediaMenuOpen(false);inputRef.current?.focus();}}><i className="bi bi-at"/> Nhắc tất cả (@all)</button>
                 <button type="button" role="menuitem" onClick={()=>{setGroupDraft('poll');setQuestion('');setOptions('');setMediaMenuOpen(false);}}><i className="bi bi-bar-chart"/> Bình chọn</button>
                 <button type="button" role="menuitem" onClick={()=>{setGroupDraft('announcement');setQuestion('');setMediaMenuOpen(false);}}><i className="bi bi-megaphone"/> Thông báo nhóm</button></>}
@@ -290,7 +294,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
           </button>
           {emojiOpen && (
               <div className="emoji-picker" role="group" aria-label="Biểu tượng cảm xúc">
-                <div className="emoji-picker-title">Sticker</div><div className="emoji-picker-grid">{['🐱','🐶','🐻','🐰','💖','🎉'].map(sticker=><button key={sticker} type="button" className="emoji-choice" onClick={()=>{setEmojiOpen(false);void sendContent(makeMediaMessage([{kind:'sticker',sticker}])).catch(e=>setInputError(String(e)));}}>{sticker}</button>)}</div><div className="emoji-picker-title">Chọn emoji</div>
+                <div className="emoji-picker-title">Sticker</div><div className="emoji-picker-grid">{['lyra-cat','lyra-bear','lyra-rabbit','lyra-happy','lyra-love','lyra-party'].map(sticker=><button key={sticker} type="button" className="emoji-choice" onClick={()=>{setEmojiOpen(false);void sendContent(makeMediaMessage([{kind:'sticker',sticker}])).catch(e=>setInputError(String(e)));}}><img width="48" height="48" src={`${import.meta.env.BASE_URL}stickers/${sticker}.svg`} alt={sticker}/></button>)}</div><div className="emoji-picker-title">Chọn emoji</div>
                 <div className="emoji-picker-grid">
                   {emojis.map((emoji) => (
                       <button key={emoji} type="button" className="emoji-choice" title={emoji} onClick={() => insertEmoji(emoji)}>{emoji}</button>

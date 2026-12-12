@@ -2333,3 +2333,4 @@ body { letter-spacing: 0; }
 .chat-custom-panel{display:grid;gap:9px;padding:10px 0;}.chat-custom-panel label{display:grid;gap:5px;font-size:13px;}.chat-custom-panel input,.chat-custom-panel select{padding:8px;border:1px solid #b9d8d0;border-radius:8px;background:transparent;color:inherit;}.chat-custom-panel button{padding:8px;border-radius:8px;border:0;background:#087f6b;color:white;}
 .lyra-workspace .chat-window[data-custom-theme]:not([data-custom-theme="default"]) .message-row.sent .message-bubble:not(.has-media){background:var(--chat-custom-color);color:#12352e;}
 .theme-dark .chat-local-menu>div{background:#173b39;color:#fff;}
+.lyra-link-card strong,.lyra-link-card small{display:block;overflow-wrap:anywhere}.lyra-link-card small{opacity:.75;margin-top:4px}.lyra-sticker img{display:block;object-fit:contain}.emoji-choice img{object-fit:contain;max-width:100%}

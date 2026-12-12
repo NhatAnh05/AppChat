@@ -50,7 +50,7 @@ export function collectLoadedMedia(messages: ChatMessage[]): WorkspaceMedia[] {
 
 /** Chuyển tiếp bằng SEND_CHAT thường; không bịa event FORWARD_CHAT không có trong API. */
 export function forwardContent(message: ChatMessage): string | null {
-  if (!isUserMessage(message)||message.id.startsWith('unverified:backup:')) return null;
+  if (parseInteraction(message.content)?.kind==='expiring'||!isUserMessage(message)||message.id.startsWith('unverified:backup:')) return null;
   const original = humanText(message).trim();
   if (!original) return null;
   const media = parseMediaCollection(original);

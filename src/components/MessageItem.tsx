@@ -1,3 +1,4 @@
+import { linkHost } from "../services/messageEnhancements.ts";
 import AlbumDownload from './AlbumDownload';
 import { Link } from "react-router-dom";
 import { makeRoomInvitePath, parseRoomInviteMessage } from "../services/groupInvitation.ts";
@@ -40,7 +41,7 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
   const [viewerIndex,setViewerIndex]=useState<number|null>(null);
   const interaction = parseInteraction(message.content);
   const reply = interaction?.kind === "reply" ? interaction.reply : null;
-  const displayContent = interaction?.kind === "reply" ? interaction.text : message.content;
+  const displayContent = (interaction?.kind === "reply" || interaction?.kind === "expiring") ? interaction.text : message.content;
   const media = parseMediaCollection(displayContent);
   const invite = parseRoomInviteMessage(displayContent);
   const viewerItems:LyraMedia[]=(media?.items??[]).flatMap(item=> (item.kind==='image'||item.kind==='gif')&&item.url ? [{kind:item.kind,url:item.url,name:item.name||'Hình ảnh',size:item.size}] : []);
@@ -74,7 +75,7 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
             {media ? <div className={media.items.length > 1 ? "lyra-media-album" : "lyra-media-single"}>
               {albumRows(media.items.map(item=>item.kind)).map((row)=> <div key={row[0]} className={media.items.length>1 ? `lyra-album-row lyra-album-row-${row.length}` : undefined}>
                 {row.map(index=>{const item=media.items[index];const thumbnail=media.items.length>1 && ['image','gif'].includes(item.kind);return <div key={index} className={thumbnail?'lyra-album-tile':undefined}>
-                  {item.kind==='sticker'?<span className="lyra-sticker">{item.sticker}</span>:item.url?<MediaAttachment key={item.url} thumbnail={thumbnail} onOpen={()=>setViewerIndex(media.items.slice(0,index).filter(v=>(v.kind==='image'||v.kind==='gif')&&v.url).length)} media={{kind:item.kind,url:item.url,name:item.name||'Tệp đính kèm',size:item.size}}/>:null}
+                  {item.kind==='sticker'?<span className="lyra-sticker">{/^lyra-(cat|bear|rabbit|happy|love|party)$/.test(item.sticker??"")?<img width="112" height="112" src={`${import.meta.env.BASE_URL}stickers/${item.sticker}.svg`} alt="Sticker"/>:item.sticker}</span>:item.url?<MediaAttachment key={item.url} thumbnail={thumbnail} onOpen={()=>setViewerIndex(media.items.slice(0,index).filter(v=>(v.kind==='image'||v.kind==='gif')&&v.url).length)} media={{kind:item.kind,url:item.url,name:item.name||'Tệp đính kèm',size:item.size}}/>:null}
                 </div>})}
               </div>)}
               {media.items.length>1&&<AlbumDownload items={media.items.flatMap(item=>item.kind!=='sticker'&&item.url?[{kind:item.kind,url:item.url,name:item.name||'Tệp đính kèm',size:item.size}]:[])}/>}
@@ -82,8 +83,9 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
             </div> : invite ? <div className="lyra-room-invite-message"><strong>Lời mời tham gia nhóm</strong><span>{invite.name}</span><Link to={makeRoomInvitePath(invite.name)}>Xem lời mời / Tham gia</Link><small>Mã mời: {invite.code}</small></div> : <p className="message-content">{displayContent}</p>}
           {isSent && status && <small role="status" className="message-time lyra-message-status" title={receipt?"Xác nhận từ client LyraChat bên nhận":"Trạng thái gửi tới máy chủ"}><i className={`bi ${status.startsWith("Có trong lịch sử")?"bi-database":status.includes("thất bại")?"bi-exclamation-circle":status.includes("gửi…")?"bi-clock":"bi-check2"}`} aria-hidden="true"/> {status}</small>}
           </div>
+          {interaction?.kind==="expiring"&&<small className="message-time">Tự ẩn sau {interaction.seconds} giây</small>}
           {edited&&!recalled&&<small className="message-time">Đã chỉnh sửa</small>}
-          {preview&&<a className="lyra-link-card" href={preview} target="_blank" rel="noopener noreferrer"> <i className="bi bi-link-45deg"/> {preview}</a>}
+          {preview&&<a className="lyra-link-card" href={preview} target="_blank" rel="noopener noreferrer"><strong><i className="bi bi-link-45deg"/> {linkHost(preview)}</strong><small>{preview}</small></a>}
           <div className={`lyra-message-actions${pickerOpen || moreOpen ? " is-open" : ""}`} role="group" aria-label="Thao tác tin nhắn" onKeyDown={e=>{if(e.key==='Escape'){setMoreOpen(false);setPickerOpen(false);}}}>
             <div className="lyra-react-anchor">
               <button type="button" disabled={!stableId} onClick={() => { setMoreOpen(false); setPickerOpen(v => !v); }} title="Thả cảm xúc" aria-label="Thả cảm xúc"><i className="bi bi-emoji-smile" /></button>

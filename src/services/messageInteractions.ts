@@ -5,6 +5,7 @@ const PREFIX = "LYRA_INTERACT_V1:";
 export type ReplyReference = { id: string; sender: string; excerpt: string };
 export type ControlKind = "edit" | "recall" | "pin" | "unpin" | "typing" | "delivered" | "seen";
 export type Interaction =
+  | {kind: "expiring"; text: string; seconds: number}
   | {kind: "control"; action: ControlKind; targetId: string; text?: string}
   | { kind: "reply"; reply: ReplyReference; text: string }
   | { kind: "reaction"; targetId: string; emoji: string; operation?: "add" | "remove" };
@@ -24,6 +25,7 @@ export function makeReaction(targetId: string, emoji: string, operation?: "add" 
   return pack({kind: "reaction", targetId, emoji, ...(operation ? {operation} : {})});
 }
 export function makeControl(action: ControlKind, targetId: string, text?: string): string { return pack({kind:"control",action,targetId,text}); }
+export function makeExpiring(text:string, seconds:number):string { if (![30,60,300,3600].includes(seconds)||!text.trim()||text.length>6000) throw new Error("Tin tự biến mất không hợp lệ"); return pack({kind:"expiring",text,seconds}); }
 export function parseInteraction(content: string): Interaction | null {
   if (!content.startsWith(PREFIX) || content.length > 18000) return null;
   try {
@@ -33,6 +35,7 @@ export function parseInteraction(content: string): Interaction | null {
     const parsed: unknown = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(Uint8Array.from(binary, c => c.charCodeAt(0))));
     if (!parsed || typeof parsed !== "object") return null;
     const value = parsed as Record<string, unknown>;
+    if(value.kind === "expiring" && typeof value.text === "string" && value.text.length<=6000 && typeof value.seconds === "number" && [30,60,300,3600].includes(value.seconds)) return {kind:"expiring",text:value.text,seconds:value.seconds};
     if (value.kind === "control" && ["edit","recall","pin","unpin","typing","delivered","seen"].includes(String(value.action)) && typeof value.targetId === "string" && value.targetId.length <= 100 && (value.text === undefined || (typeof value.text === "string" && value.text.length <= 6000))) return {kind:"control",action:value.action as ControlKind,targetId:value.targetId,text:value.text as string|undefined};
     if (value.kind === "reaction" && typeof value.targetId === "string" && value.targetId.length <= 100 &&
         typeof value.emoji === "string" && value.emoji.length <= 12 &&
@@ -50,5 +53,5 @@ export function parseInteraction(content: string): Interaction | null {
 }
 export function visibleMessageContent(content: string): string {
   const parsed = parseInteraction(content);
-  return parsed?.kind === "reply" ? parsed.text : content;
+  return (parsed?.kind === "reply" || parsed?.kind === "expiring") ? parsed.text : content;
 }
