@@ -1,3 +1,4 @@
+import type {ChatCustomization,ChatCustomizations} from '../services/chatCustomization';
 import { useEffect, useMemo, useState } from "react";
 import type { Chat } from "../types/chat";
 import { ChatItem } from "./ChatItem";
@@ -5,6 +6,7 @@ import { userService } from "../services/userService";
 
 type ChatListProps = {
   chats: Chat[];
+  custom?:ChatCustomizations; onCustomize?:(id:string,patch:ChatCustomization)=>void; onUnread?:(id:string)=>void; onRead?:(id:string)=>void; onDelete?:(id:string)=>void; onArchive?:(id:string)=>void;
   selectedId?: string;
   onSelect: (chat: Chat) => void;
   query: string;
@@ -22,7 +24,7 @@ type SearchResult = {
   error: string;
 };
 
-export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false, groupRole}: ChatListProps) {
+export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onSearchUser, searchingUser, onCompose, groupMode = false, groupRole,custom,onCustomize,onUnread,onRead,onDelete,onArchive}: ChatListProps) {
   const [groupFilter,setGroupFilter]=useState("all");
   const [groupSort,setGroupSort]=useState(false);
   const [filter, setFilter] = useState<"all" | "people" | "group" | "unread">("all");
@@ -162,6 +164,7 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
                   chat={chat}
                   selected={chat.id === selectedId}
                   onSelect={onSelect}
+                  preference={custom?.[chat.id]} onCustomize={patch=>onCustomize?.(chat.id,patch)} onUnread={()=>onUnread?.(chat.id)} onRead={()=>onRead?.(chat.id)} onDelete={()=>onDelete?.(chat.id)} onArchive={()=>onArchive?.(chat.id)}
               />
           ))}
 

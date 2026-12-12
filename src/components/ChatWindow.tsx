@@ -1,3 +1,7 @@
+import {parseChatTime} from '../utils/chatTime';
+import {afterClear} from '../services/chatCustomization';
+import {themes,quickEmojis,type ChatCustomization,type ChatTheme} from '../services/chatCustomization';
+import type {CSSProperties} from 'react';
 import {requestCall} from '../services/callEvents';
 import { currentSessionSignal, isCurrentSession } from '../services/sessionScope.ts';
 import { useEffect, useRef, useState } from 'react'
@@ -23,6 +27,10 @@ import { displayRoomRoster, observedRoomSenders } from '../services/roomRoster.t
 import { HISTORY_REFRESH_MS } from '../services/chatRefreshPolicy.ts'
 
 type ChatWindowProps = {
+    customization?:ChatCustomization
+    onCustomize?:(patch:ChatCustomization)=>void
+    onDelete?:()=>void
+    onUnread?:()=>void
     favoriteMode?: boolean
     isFavorite?: boolean
     onToggleFavorite?: () => void
@@ -44,7 +52,9 @@ type ChatWindowProps = {
     onOpenSettings?: () => void
 }
 
-export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggleFavorite,chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings, onBack}: ChatWindowProps) {
+export default function ChatWindow({customization,onCustomize,onDelete,onUnread,favoriteMode=false,isFavorite=false,onToggleFavorite,chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings, onBack}: ChatWindowProps) {
+    const [nicknameDraft,setNicknameDraft]=useState(customization?.nickname??'');
+    const customizationPanel=<div className="chat-custom-panel"><label>Biệt danh<input maxLength={60} value={nicknameDraft} placeholder="Tên hiển thị" onChange={e=>setNicknameDraft(e.target.value)}/></label><button onClick={()=>onCustomize?.({nickname:nicknameDraft.trim()})}>Lưu biệt danh</button><label>Chủ đề<select value={customization?.theme??'default'} onChange={e=>onCustomize?.({theme:e.target.value as ChatTheme})}>{Object.entries({default:'Mặc định',blue:'Xanh dương',rose:'Hồng',violet:'Tím',amber:'Vàng'}).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Emoji mặc định<select value={customization?.emoji??'👍'} onChange={e=>onCustomize?.({emoji:e.target.value})}>{quickEmojis.map(e=><option key={e}>{e}</option>)}</select></label></div>;
     const dispatch = useDispatch<AppDispatch>()
     const store = useStore<RootState>()
     const friends = useSelector((state:RootState)=>state.contacts.friends);
@@ -201,12 +211,12 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
         )
     }
 
-    const detailRows=historyDisplayMessages(allMessages.filter(m=>m.chatId===chat.id));
+    const detailRows=historyDisplayMessages(allMessages.filter(m=>m.chatId===chat.id&&afterClear(parseChatTime(m.createdAt),customization?.clearedAt)));
     const recalledIds=new Set(detailRows.flatMap(m=>{const e=parseInteraction(m.content);return e?.kind==='control'&&e.action==='recall'?[e.targetId]:[];}));
     const detailMessages=detailRows.filter(m=>isUserMessage(m)&&!isHidden(m,messagePreferences)&&!recalledIds.has(m.id)&&!recalledIds.has(m.reconciledLiveId??''));
     const detailMedia=collectLoadedMedia(detailMessages);
     const detailLinks=[...new Set(detailMessages.filter(m=>!collectLoadedMedia([m]).length).flatMap(m=>humanText(m).match(/https?:\/\/[^\s<>"']+/g)??[]))];
-    return (<main className={`chat-window${favoriteMode?" favorite-chat-window":""}`}>
+    return (<main className={`chat-window${favoriteMode?" favorite-chat-window":""}`} data-custom-theme={customization?.theme??"default"} style={{"--chat-custom-color":themes[customization?.theme??"default"]||undefined} as CSSProperties}>
             <header className="chat-window-header">
                 {onBack && <button type="button" className="chat-circle-btn lyra-mobile-back" aria-label="Quay lại danh sách" onClick={onBack}><i className="bi bi-chevron-left" /></button>}
                 <div className="chat-avatar" style={{ backgroundColor: chat.avatarColor }}>
@@ -229,6 +239,7 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                     <details className="lyra-header-more" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
                       <summary className="chat-circle-btn" aria-label="Thêm tùy chọn" title="Thêm tùy chọn"><i className="bi bi-three-dots" /></summary>
                       <div className="lyra-header-menu" onClick={e=>{if((e.target as HTMLElement).closest('button:not(:disabled)')) e.currentTarget.parentElement?.removeAttribute('open');}}>
+                    <button onClick={()=>onCustomize?.({pinned:!customization?.pinned})}>{customization?.pinned?"Bỏ ghim":"Ghim cuộc trò chuyện"}</button><button onClick={onUnread}>Đánh dấu chưa đọc</button><button onClick={()=>onCustomize?.({muted:!customization?.muted})}>{customization?.muted?"Bật thông báo":"Tắt thông báo"}</button><button onClick={onDelete}>Xóa trên thiết bị</button>
                     {onToggleFavorite && <button type="button" className="chat-circle-btn" onClick={onToggleFavorite}><i className={`bi bi-star${isFavorite?"-fill":""}`}/> {isFavorite?"Bỏ yêu thích":"Thêm vào yêu thích"}</button>}
                     {onOpenApiLog && <button type="button" className="chat-circle-btn" title="Nhật ký API" aria-label="Nhật ký API" onClick={onOpenApiLog}><i className="bi bi-file-earmark-text" /> Nhật ký API</button>}
                     {chat.kind === 'people' && onCheckPresence && <button type="button" className="chat-circle-btn" title="Cập nhật trạng thái hoạt động" aria-label="Cập nhật trạng thái hoạt động" disabled={presenceChecking} onClick={() => void onCheckPresence(chat.id)}><i className="bi bi-arrow-clockwise" /> Cập nhật trạng thái</button>}
@@ -246,23 +257,24 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                     <div className="conversation-info-actions">
                       <button onClick={()=>{setDetailOpen(false);requestCall(chat.id,'voice');}}><i className="bi bi-telephone"/>Gọi thoại</button>
                       <button onClick={()=>{setDetailOpen(false);requestCall(chat.id,'video');}}><i className="bi bi-camera-video"/>Gọi video</button>
-                      <button disabled title="Chưa hỗ trợ ghim cuộc trò chuyện"><i className="bi bi-pin-angle"/>Ghim</button>
-                      <button disabled title="Chưa hỗ trợ tắt thông báo riêng"><i className="bi bi-bell"/>Tắt thông báo</button>
+                      <button onClick={()=>onCustomize?.({pinned:!customization?.pinned})}><i className="bi bi-pin-angle"/>{customization?.pinned?"Bỏ ghim":"Ghim"}</button>
+                      <button onClick={()=>onCustomize?.({muted:!customization?.muted})}><i className="bi bi-bell"/>{customization?.muted?"Bật thông báo":"Tắt thông báo"}</button>
                       <button onClick={()=>{setDetailOpen(false);setToolsOpen(true);}}><i className="bi bi-three-dots"/>Khác</button>
                     </div>
                     <div className="conversation-info-sections">
                     <section className="conversation-info-media"><button className="conversation-info-row" onClick={()=>openDetailView('media')}><i className="bi bi-images"/><strong>Ảnh, video, tệp</strong><span>{detailMedia.length} mục</span><i className="bi bi-chevron-right"/></button><div className="conversation-info-thumbs">{detailMedia.filter(m=>m.kind==='image'||m.kind==='gif').slice(-3).map(m=><button key={`${m.messageId}-${m.index}`} onClick={()=>openDetailView('media')}><img alt={m.name} src={resolveLocalMediaUrl(m.url,window.location.origin,false)} referrerPolicy="no-referrer"/></button>)}<button onClick={()=>openDetailView('media')}>+ Xem tất cả</button></div></section>
                     <details><summary className="conversation-info-row"><i className="bi bi-link-45deg"/><strong>Liên kết đã chia sẻ</strong><span>{detailLinks.length} link</span><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content">{detailLinks.length?detailLinks.map(url=><a key={url} href={url} target="_blank" rel="noopener noreferrer">{url}</a>):'Chưa có liên kết trong lịch sử đã tải.'}</div></details>
                     <button className="conversation-info-row" onClick={()=>openDetailView('all')}><i className="bi bi-calendar3"/><strong>Lịch sử cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></button>
-                    <details><summary className="conversation-info-row"><i className="bi bi-sliders"/><strong>Cài đặt cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content"><button disabled={!onToggleFavorite} onClick={onToggleFavorite}>{isFavorite?'Bỏ yêu thích':'Thêm vào yêu thích'}</button></div></details>
+                    <details><summary className="conversation-info-row"><i className="bi bi-sliders"/><strong>Cài đặt cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content">{customizationPanel}<button disabled={!onToggleFavorite} onClick={onToggleFavorite}>{isFavorite?'Bỏ yêu thích':'Thêm vào yêu thích'}</button></div></details>
                     <details><summary className="conversation-info-row"><i className="bi bi-shield"/><strong>Bảo mật & quyền riêng tư</strong><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content">Tên tài khoản: {chat.name}. Hồ sơ chỉ hiển thị dữ liệu máy chủ cung cấp.</div></details>
-                    </div><button className="conversation-info-delete" disabled title="API chưa hỗ trợ xóa cuộc trò chuyện"><i className="bi bi-trash"/> Xóa cuộc trò chuyện</button>
+                    </div><button className="conversation-info-delete" onClick={onDelete}><i className="bi bi-trash"/> Xóa cuộc trò chuyện</button>
                     </>}
                     {chat.kind === 'group' && <section className="lyra-group-members">
                         <div className="lyra-group-tabs" aria-label="Nội dung nhóm">
                             {([['members','Thành viên','people'],['invite','Mời bạn bè','person-plus'],['settings','Quản lý','gear']] as const).map(([tab,label,icon])=><button type="button" key={tab} aria-pressed={groupTab===tab} onClick={()=>setGroupTab(tab)}><i className={`bi bi-${icon}`} /> {label}</button>)}
                         </div>
                         <div className="lyra-group-tab-content">
+                        {groupTab==='settings' && customizationPanel}
                         {groupTab==='members' && <>
                         <div className="lyra-group-detail-heading">
                             <h3>Thành viên {displayMembers.length ? `(${displayMembers.length}${!completeRoster?' · đã biết':''})` : ''}</h3>
@@ -354,6 +366,7 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                 username={chat.name}
                 messagePreferences={messagePreferences}
                 onMessagePreferences={onMessagePreferences}
+                clearedAt={customization?.clearedAt}
                 isPeopleChat={chat.kind === 'people'}
                 onReply={setReplyTo}
                 requestedView={favoriteMode?favoriteView:detailView.view}
@@ -366,6 +379,7 @@ export default function ChatWindow({favoriteMode=false,isFavorite=false,onToggle
                 key={`composer:${currentUserId}:${chat.id}`}
                 chatId={chat.id}
                 currentUserId={currentUserId}
+                quickEmoji={customization?.emoji??"👍"}
                 isGroup={chat.kind === 'group'}
                 replyTo={replyTo}
                 mentionRequest={mentionRequest}

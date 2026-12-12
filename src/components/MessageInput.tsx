@@ -21,6 +21,7 @@ import { useVoiceRecorder } from "../services/useVoiceRecorder.ts";
 import { readDraft, saveDraft } from "../services/conversationStorage.ts";
 
 type MessageInputProps = {
+  quickEmoji?:string;
   chatId: string;
   currentUserId: string;
   onMessageSent?: () => void;
@@ -30,7 +31,7 @@ type MessageInputProps = {
   onCancelReply?: () => void;
 };
 
-export default function MessageInput({ chatId, currentUserId, onMessageSent, isGroup = false, replyTo, mentionRequest, onCancelReply }: MessageInputProps) {
+export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, onMessageSent, isGroup = false, replyTo, mentionRequest, onCancelReply }: MessageInputProps) {
   const [workspaceSession] = useState(currentSessionSignal);
   const voice = useVoiceRecorder(workspaceSession);
   const [content, setContent] = useState(() => readDraft(currentUserId, chatId));
@@ -162,8 +163,8 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
     if (mediaDraft || cameraOpen || sendBusyRef.current || voice.phase!=="idle" || voice.file) return;
     setUncertainId(null);
     setInputError('');
-    if (!content.trim()) return;
-    try { await sendContent(replyTo ? makeReply(content, replyTo) : content, true); }
+    const value=content.trim()?content:quickEmoji;
+    try { await sendContent(replyTo ? makeReply(value, replyTo) : value, true); }
     catch (error) { setInputError(error instanceof Error ? error.message : "Không gửi được tin nhắn."); }
   };
 
@@ -311,8 +312,8 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
         <button type="button" className="voice-action-button" title="Ghi âm" aria-label="Ghi âm" disabled={Boolean(mediaDraft)||cameraOpen||uploading||sending||voice.phase!=="idle"||Boolean(voice.file)} onClick={()=>void voice.start()}>
           <i className="bi bi-mic" aria-hidden="true" />
         </button>
-        <button className="send-button" type="submit" disabled={Boolean(mediaDraft)||cameraOpen||!content.trim() || uploading || sending || voice.phase!=="idle" || Boolean(voice.file)}>
-          <i className="bi bi-send" aria-hidden="true" /> {uploading ? "Đang tải..." : sending ? "Đang gửi..." : "Gửi"}
+        <button className="send-button" type="submit" disabled={Boolean(mediaDraft)||cameraOpen|| uploading || sending || voice.phase!=="idle" || Boolean(voice.file)}>
+          {uploading ? "Đang tải..." : sending ? "Đang gửi..." : content.trim()?<><i className="bi bi-send" aria-hidden="true"/> Gửi</>:<span aria-label="Gửi emoji mặc định">{quickEmoji}</span>}
         </button>
       </form>
   );

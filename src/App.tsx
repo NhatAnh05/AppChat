@@ -1,3 +1,4 @@
+import {readCustomizations,saveCustomizations,updateCustomization,afterClear,type ChatCustomization} from './services/chatCustomization';
 import CallOverlay from './components/CallOverlay';
 import {isCallPacket} from './services/callTransport';
 import {requestCall} from './services/callEvents';
@@ -53,7 +54,7 @@ import { PRESENCE_REFRESH_MS } from "./services/chatRefreshPolicy.ts";
 import { logoutCurrentSession } from "./services/logoutService.ts";
 import { setContactOnline, clearOnlineStatuses, expireOnlineStatuses, recordContactIncoming } from "./features/contacts/contactsSlice";
 import { getConnectionState, subscribeConnectionState } from "./services/connectionHealth.ts";
-import { getChatUnread, getTotalUnreadForChats, markChatRead, isManuallyUnread, readUnreadLedger, recordIncomingMessage,
+import { getChatUnread, getTotalUnreadForChats, markChatRead, markChatUnread, isManuallyUnread, readUnreadLedger, recordIncomingMessage,
     reconcileUnreadMessages, saveUnreadLedger } from "./services/unreadNotifications.ts";
 
 function mapUserToContact(item: UserListItem, type: "friend" | "group"): ContactEntry {
@@ -134,6 +135,11 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         catch { return []; }
     });
     const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
+    const [custom,setCustom]=useState(()=>readCustomizations(currentUserId));
+    const customRef=useRef(custom);
+    const changeCustom=(id:string,patch:ChatCustomization)=>{const next=updateCustomization(customRef.current,id,patch);customRef.current=next;setCustom(next);saveCustomizations(currentUserId,next);};
+    const markUnread=(id:string)=>{if(selectedChat?.id===id)setSelectedChat(null);setUnreadLedger(old=>markChatUnread(old,id));};
+    const deleteChat=(id:string)=>{if(!window.confirm('Xóa lịch sử hiển thị trên thiết bị này? Dữ liệu máy chủ không bị xóa.'))return;changeCustom(id,{clearedAt:Date.now(),pinned:false});setUnreadLedger(old=>markChatRead(old,id));if(selectedChat?.id===id)setSelectedChat(null);};
     const [contactsInitialized, setContactsInitialized] = useState(false);
     const [roomBuffer] = useState(()=>new GroupRealtimeBuffer());
     const groupRevision = useRef(0);
@@ -225,7 +231,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if(!isUserMessage(message)||store.getState().messages.messages.some(row=>row.chatId===message.chatId&&row.reconciledLiveId===message.id&&before.some(old=>old.chatId===row.chatId&&old.id===row.id)))return;
         setUnreadLedger(previous => recordIncomingMessage(previous, message, currentUserId,
             selectedForSync.current?.id ?? null, document.visibilityState === 'visible' && document.hasFocus()));
-        notifyIncomingMessage(currentUserId, message.senderName ?? message.senderId, `${message.chatId}:${message.id}`);
+        if(!customRef.current[message.chatId]?.muted) notifyIncomingMessage(currentUserId, message.senderName ?? message.senderId, `${message.chatId}:${message.id}`);
     },[currentUserId,dispatch,session,store]);
 
     // Receive realtime events on the authenticated socket; only known room membership can publish.
@@ -258,7 +264,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if(data.id!==undefined)void peopleChatService.sendMessage(currentUserId,chatId,makeControl("delivered",String(data.id)),store.getState().messages.messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});
         setUnreadLedger(previous=>recordIncomingMessage(previous,incomingMessage,currentUserId,
             selectedForSync.current?.id??null,document.visibilityState==='visible'&&document.hasFocus()));
-        notifyIncomingMessage(currentUserId,data.name,`${chatId}:${incomingMessage.id}`);
+        if(!customRef.current[chatId]?.muted) notifyIncomingMessage(currentUserId,data.name,`${chatId}:${incomingMessage.id}`);
     }),[currentUserId,dispatch,publishRoomMessage,roomBuffer,store,session]);
 
     // Explicit check allows a user to verify the teacher server's real response.
@@ -435,7 +441,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const presentedChats = useMemo(() => {
         const latestByChat = new Map<string, typeof messages[number]>();
         for (const message of messages) {
-            if (!isUserMessage(message) || message.id.startsWith('unverified:backup:') || isHidden(message,messagePreferences)) continue;
+            if (!afterClear(parseChatTime(message.createdAt),custom[message.chatId]?.clearedAt) || !isUserMessage(message) || message.id.startsWith('unverified:backup:') || isHidden(message,messagePreferences)) continue;
             const key = message.chatId.toLowerCase();
             const previous = latestByChat.get(key);
             if (!previous || parseChatTime(message.orderAt ?? message.createdAt) >=
@@ -447,14 +453,15 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             const history = historyByChat[chat.id];
             return {
                 ...chat,
+                displayName:custom[chat.id]?.nickname||chat.displayName,
                 unreadCount: getChatUnread(unreadLedger, chat.id),
                 manuallyUnread: isManuallyUnread(unreadLedger,chat.id),
                 lastMessage: latestMessage ? `${latestMessage.senderId.toLowerCase() === currentUserId.toLowerCase() ? "Bạn: " : ""}${preview}` : history?.error ? "Không tải được tin nhắn" : history?.loadedPages.includes(1) ? "Chưa có tin nhắn" : history?.loading ? "Đang tải tin nhắn…" : "Chưa tải tin nhắn",
                 time: latestMessage ? formatChatTime(latestMessage.createdAt) : (chat.actionTime&&Number.isFinite(parseChatTime(chat.actionTime))?formatChatTime(chat.actionTime):''),
                 lastActivity: Math.max((latestMessage?parseChatTime(latestMessage.orderAt??latestMessage.createdAt):0)||0,parseChatTime(chat.actionTime??'')||0),
             };
-        }).sort((a,b) => b.lastActivity - a.lastActivity);
-    }, [chats, messages, currentUserId, unreadLedger,messagePreferences,historyByChat]);
+        }).filter(c=>!custom[c.id]?.clearedAt||latestByChat.has(c.id.toLowerCase())).sort((a,b) => Number(!!custom[b.id]?.pinned)-Number(!!custom[a.id]?.pinned)||b.lastActivity - a.lastActivity);
+    }, [chats, messages, currentUserId, unreadLedger,messagePreferences,historyByChat,custom]);
 
     const filteredChats = useMemo(() => presentedChats.filter(chat =>
         !archivedIds.includes(chat.id) && [chat.name,chat.displayName??chat.name].some(name=>name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [presentedChats, query, archivedIds]);
@@ -472,10 +479,10 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     };
     const currentChat = useMemo(() => {
         if (!selectedChat) return selectedChat;
-        if(selectedChat.kind==='group')return {...selectedChat,displayName:groupDisplayName(groupAliases,selectedChat.name)};
+        if(selectedChat.kind==='group')return {...selectedChat,displayName:custom[selectedChat.id]?.nickname||groupDisplayName(groupAliases,selectedChat.name)};
         const friend = friends.find(item => item.id.toLowerCase() === selectedChat.id.toLowerCase());
-        return {...selectedChat, online: friend?.online, recentIncomingAt:friend?.recentIncomingAt};
-    }, [selectedChat, friends, groupAliases]);
+        return {...selectedChat, displayName:custom[selectedChat.id]?.nickname||selectedChat.displayName, online: friend?.online, recentIncomingAt:friend?.recentIncomingAt};
+    }, [selectedChat, friends, groupAliases,custom]);
 
     const handleLogout = async () => {
         if (logoutBusy || !isCurrentSession(session)) return;
@@ -711,6 +718,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             /> : <>
                 {activeSection === "Cuộc gọi" ? <CallDirectory friends={friends}/> : activeSection === "Yêu thích" ? <FavoriteDirectory chats={presentedChats.filter(c=>pinnedIds.includes(c.id))} selectedId={selectedChat?.id} onSelect={chat=>openConversation(chat,true)} onRemove={id=>{toggleFavorite(id);if(selectedChat?.id===id)setSelectedChat(null);}}/> : <ChatList
                     chats={activeSection === "Nhóm" ? filteredChats.filter(chat => chat.kind === "group") : activeSection === "Yêu thích" ? filteredChats.filter(chat => pinnedIds.includes(chat.id)) : activeSection === "Cuộc gọi" ? [] : filteredChats}
+                    custom={custom} onCustomize={changeCustom} onUnread={markUnread} onRead={id=>setUnreadLedger(old=>markChatRead(old,id))} onDelete={deleteChat} onArchive={toggleArchive}
                     selectedId={selectedChat?.id}
                     onSelect={chat=>openConversation(chat)}
                     query={query}
@@ -741,6 +749,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                                 : <>
 
                                     <ChatWindow key={`${currentUserId}:${currentChat?.id ?? 'empty'}`} chat={currentChat} currentUserId={currentUserId} messagePreferences={messagePreferences} onMessagePreferences={changeMessagePreferences} onMessageSent={refreshUserList}
+                                                customization={currentChat?custom[currentChat.id]:undefined} onCustomize={patch=>{if(currentChat)changeCustom(currentChat.id,patch);}} onDelete={()=>{if(currentChat)deleteChat(currentChat.id);}} onUnread={()=>{if(currentChat)markUnread(currentChat.id);}}
                                                 favoriteMode={activeSection === "Yêu thích"} isFavorite={!!currentChat && pinnedIds.includes(currentChat.id)} onToggleFavorite={()=>{if(currentChat){toggleFavorite(currentChat.id);if(activeSection==="Yêu thích")setSelectedChat(null);}}}
                                                 presenceError={presenceError} presenceChecking={presenceChecking}
                                                 onCheckPresence={checkSelectedPresence}

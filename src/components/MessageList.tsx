@@ -1,3 +1,4 @@
+import {afterClear} from '../services/chatCustomization';
 import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '../services/sessionScope.ts';
 import { resolveLocalMediaUrl, mediaMessagePreview } from "../services/mediaMessage.ts";
 import { historyDisplayMessages } from "../services/chatHistoryReconciliation.ts";
@@ -19,6 +20,7 @@ import { emptyFilters, hasFilters, filterMessages, stableMessage, isHidden, isPi
 import { bookmarkId, collectLoadedMedia, copySelectedMessages, forwardContent, isUserMessage } from "../services/messageWorkspace.ts";
 
 type MessageListProps = {
+  clearedAt?:number;
   chatId: string;
   currentUserId: string;
   username: string;
@@ -35,7 +37,7 @@ type ViewMode = 'all' | 'saved' | 'media' | 'pinned';
 type MediaFilter = 'all' | 'image' | 'video' | 'file' | 'audio';
 type ForwardTarget = {id: string; name: string; kind: 'people' | 'group'};
 
-export default function MessageList({ chatId, currentUserId, username, messagePreferences, onMessagePreferences, isPeopleChat, onReply, requestedView, requestedViewSequence, toolsOpen = false, onCloseTools }: MessageListProps) {
+export default function MessageList({ clearedAt,chatId, currentUserId, username, messagePreferences, onMessagePreferences, isPeopleChat, onReply, requestedView, requestedViewSequence, toolsOpen = false, onCloseTools }: MessageListProps) {
   const dispatch = useDispatch<AppDispatch>();
   const [workspaceSession] = useState(currentSessionSignal);
   const [pending, setPending] = useState<ReactionEvent[]>([]);
@@ -71,8 +73,8 @@ export default function MessageList({ chatId, currentUserId, username, messagePr
   const [forwardBusy, setForwardBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
 
-  const chatMessages = useMemo(() => messages.filter(message => message.chatId === chatId)
-    .slice().sort((a, b) => parseChatTime(a.orderAt ?? a.createdAt) - parseChatTime(b.orderAt ?? b.createdAt)), [messages, chatId]);
+  const chatMessages = useMemo(() => messages.filter(message => message.chatId === chatId && afterClear(parseChatTime(message.createdAt),clearedAt))
+    .slice().sort((a, b) => parseChatTime(a.orderAt ?? a.createdAt) - parseChatTime(b.orderAt ?? b.createdAt)), [messages, chatId,clearedAt]);
   const controls = useMemo(()=>{
     const edits=new Map<string,string>(), recalled=new Set<string>(), pins=new Map<string,boolean>(), receipts=new Map<string,string>(); let typing=0;
     for(const row of chatMessages){const e=parseInteraction(row.content);if(e?.kind!=='control')continue;
