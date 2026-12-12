@@ -1,3 +1,4 @@
+import { groupPoll, groupAnnouncement } from '../services/groupContent.ts';
 import MediaDraft, {type DraftFile} from './MediaDraft';
 import CameraCapture from './CameraCapture';
 import {encodeChatContent} from '../services/chatContentCodec.ts';
@@ -35,6 +36,9 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
   const [content, setContent] = useState(() => readDraft(currentUserId, chatId));
   // Tự động lưu bản nháp theo tài khoản/hội thoại ngay khi nội dung thay đổi.
   useEffect(() => saveDraft(currentUserId, chatId, content), [currentUserId, chatId, content]);
+  const [groupDraft,setGroupDraft]=useState<'poll'|'announcement'|null>(null);
+  const [question,setQuestion]=useState('');
+  const [options,setOptions]=useState('');
   const [sending, setSending] = useState(false);
   const [inputError, setInputError] = useState('');
   const [uncertainId, setUncertainId] = useState<string | null>(null);
@@ -219,6 +223,12 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
           <span>{groupUncertain?'Chưa có xác nhận từ máy chủ. Không gửi lại ngay để tránh trùng tin.':visibleError}</span>
           <button type="button" onClick={() => setInputError('')} aria-label="Đóng thông báo lỗi">×</button>
         </div>}
+        {isGroup && groupDraft && <section className="lyra-group-content-draft">
+          <strong>{groupDraft==='poll'?'Tạo bình chọn':'Tạo thông báo nhóm'}</strong>
+          <textarea aria-label="Nội dung" maxLength={groupDraft==='poll'?200:1000} value={question} onChange={e=>setQuestion(e.target.value)} placeholder={groupDraft==='poll'?'Câu hỏi bình chọn':'Nội dung thông báo'}/>
+          {groupDraft==='poll'&&<textarea aria-label="Các lựa chọn" value={options} onChange={e=>setOptions(e.target.value)} placeholder="Mỗi lựa chọn một dòng (2–6 lựa chọn)" maxLength={606}/>}
+          <div><button type="button" disabled={sending} onClick={()=>setGroupDraft(null)}>Hủy</button><button type="button" disabled={sending} onClick={()=>{try{const value=groupDraft==='poll'?groupPoll(question,options.split('\n')):groupAnnouncement(question);setInputError('');setUncertainId(null);setGroupDraft(null);void sendContent(value).catch(e=>setInputError(e instanceof Error?e.message:String(e)));}catch(e){setInputError(e instanceof Error?e.message:String(e));}}}>Gửi vào nhóm</button></div>
+        </section>}
         {replyTo && <div className="lyra-reply-composer" aria-label="Đang trả lời tin nhắn">
           <i className="bi bi-reply" aria-hidden="true" />
           <div><strong>Trả lời {replyTo.sender}</strong><span>{replyTo.excerpt}</span></div>
@@ -249,6 +259,9 @@ export default function MessageInput({ chatId, currentUserId, onMessageSent, isG
           </button>
           {mediaMenuOpen && (
               <div className="media-attach-menu" role="menu" aria-label="Chọn loại tệp đính kèm">
+                {isGroup&&<><button type="button" role="menuitem" onClick={()=>{setContent(old=>`${old}${old?' ':''}@all `);setMediaMenuOpen(false);inputRef.current?.focus();}}><i className="bi bi-at"/> Nhắc tất cả (@all)</button>
+                <button type="button" role="menuitem" onClick={()=>{setGroupDraft('poll');setQuestion('');setOptions('');setMediaMenuOpen(false);}}><i className="bi bi-bar-chart"/> Bình chọn</button>
+                <button type="button" role="menuitem" onClick={()=>{setGroupDraft('announcement');setQuestion('');setMediaMenuOpen(false);}}><i className="bi bi-megaphone"/> Thông báo nhóm</button></>}
                 <button type="button" role="menuitem" onClick={() => chooseMedia("image")}> <i className="bi bi-image" aria-hidden="true" /> <span>Hình ảnh</span> </button>
                 <button type="button" role="menuitem" onClick={() => chooseMedia("video")}> <i className="bi bi-camera-video" aria-hidden="true" /> <span>Video</span> </button>
                 <button type="button" role="menuitem" onClick={() => chooseMedia("gif")}> <i className="bi bi-filetype-gif" aria-hidden="true" /> <span>GIF</span> </button>
