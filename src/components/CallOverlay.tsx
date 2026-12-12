@@ -1,3 +1,4 @@
+import {mediaConstraints} from "../services/userPreferences";
 import {addNotice} from "../services/notificationCenter";
 import {saveCall} from '../services/callHistory';
 import {sendCallPacket,subscribeCallPackets} from '../services/callTransport';
@@ -66,7 +67,7 @@ export default function CallOverlay({username}:{username:string}) {
   const fail=(message:string)=>{end();update({...idle,error:message});};
   const getMedia=async(mode:CallMode)=>{
     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Trình duyệt cần HTTPS hoặc localhost để sử dụng micro/camera.');
-    const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:mode==='video'});
+    const stream=await navigator.mediaDevices.getUserMedia(mediaConstraints(username,mode==='video'));
     return stream;
   };
   const createPeer=async(mode:CallMode,callId:string)=>{

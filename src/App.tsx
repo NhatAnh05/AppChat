@@ -1,3 +1,4 @@
+import { readPreferences as readUserPreferences, savePreferences as saveUserPreferences } from "./services/userPreferences";
 import {readCustomizations,saveCustomizations,updateCustomization,afterClear,type ChatCustomization} from './services/chatCustomization';
 import GroupCallOverlay from "./components/GroupCallOverlay";
 import CallOverlay from './components/CallOverlay';
@@ -164,7 +165,9 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [searchingUser, setSearchingUser] = useState(false);
     const [theme, setTheme] = useState<"light" | "dark">(() => localStorage.getItem("lyra-theme") === "dark" ? "dark" : "light");
-    useEffect(() => localStorage.setItem("lyra-theme",theme), [theme]);
+    const [preferences,setPreferences]=useState(()=>readUserPreferences(currentUserId));
+    useEffect(()=>{const refresh=()=>setPreferences(readUserPreferences(currentUserId));window.addEventListener('lyra:settings',refresh);return ()=>window.removeEventListener('lyra:settings',refresh);},[currentUserId]);
+    useEffect(()=>{const mq=window.matchMedia('(prefers-color-scheme: dark)');const apply=()=>setTheme(preferences.theme==='system'?(mq.matches?'dark':'light'):preferences.theme);apply();mq.addEventListener('change',apply);return ()=>mq.removeEventListener('change',apply);},[preferences.theme]);
 
     const friends = useSelector((state: RootState) => state.contacts.friends);
     const groups = useSelector((state: RootState) => state.contacts.groups);
@@ -708,13 +711,13 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     };
 
     return (
-        <main className={`app-shell lyra-workspace ${selectedChat ? "lyra-chat-selected" : ""} ${activeSection === "Tin nhắn" ? "lyra-messages-view" : ""} ${theme === "dark" ? "theme-dark" : ""} ${activeSection === "Danh bạ" ? "contacts-view" : ""} ${activeSection === "Yêu thích" ? "lyra-favorites-view lyra-messages-view" : ""} ${activeSection === "Thư mục" ? "lyra-folders-view" : ""}`}>
+        <main style={{"--user-accent":preferences.accent} as React.CSSProperties} data-font={preferences.font} data-language={preferences.language} className={`app-shell lyra-workspace ${preferences.collapsed?"user-sidebar-collapsed":""} ${selectedChat ? "lyra-chat-selected" : ""} ${activeSection === "Tin nhắn" ? "lyra-messages-view" : ""} ${theme === "dark" ? "theme-dark" : ""} ${activeSection === "Danh bạ" ? "contacts-view" : ""} ${activeSection === "Yêu thích" ? "lyra-favorites-view lyra-messages-view" : ""} ${activeSection === "Thư mục" ? "lyra-folders-view" : ""}`}>
             <CallOverlay key={currentUserId} username={currentUserId}/>
             <GroupCallOverlay key={"group-"+currentUserId} username={currentUserId}/>
             <Sidebar notificationCount={noticeCount} unreadCount={unreadTotal} activeSection={notificationsOpen ? "Thông báo" : activeSection} onSectionChange={(section) => {if(section === "Thông báo"){setNotificationsOpen(true);return;}setNotificationsOpen(false);setSettingsOpen(false);setActiveSection(section); if(section !== "Cài đặt")setSelectedChat(null);}} settingsOpen={settingsOpen}
                      onSettingsToggle={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}} onLogout={handleLogout}/>
 
-            {activeSection === "Lưu trữ" ? <section className="lyra-archive-page"><header><h1><i className="bi bi-archive"/> Lưu trữ</h1><p>Quản lý cuộc trò chuyện đã ẩn trên thiết bị này.</p></header><h2>Đã lưu trữ ({presentedChats.filter(c=>archivedIds.includes(c.id)).length})</h2>{presentedChats.filter(c=>archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Bỏ lưu trữ</button></div>)}{!presentedChats.some(c=>archivedIds.includes(c.id))&&<p>Chưa có cuộc trò chuyện lưu trữ.</p>}<h2>Cuộc trò chuyện hiện tại</h2>{presentedChats.filter(c=>!archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Lưu trữ</button></div>)}</section> : activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={setTheme} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
+            {activeSection === "Lưu trữ" ? <section className="lyra-archive-page"><header><h1><i className="bi bi-archive"/> Lưu trữ</h1><p>Quản lý cuộc trò chuyện đã ẩn trên thiết bị này.</p></header><h2>Đã lưu trữ ({presentedChats.filter(c=>archivedIds.includes(c.id)).length})</h2>{presentedChats.filter(c=>archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Bỏ lưu trữ</button></div>)}{!presentedChats.some(c=>archivedIds.includes(c.id))&&<p>Chưa có cuộc trò chuyện lưu trữ.</p>}<h2>Cuộc trò chuyện hiện tại</h2>{presentedChats.filter(c=>!archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Lưu trữ</button></div>)}</section> : activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={value=>saveUserPreferences(currentUserId,{...preferences,theme:value})} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
                 onRefresh={() => { void refreshUserList(); }}
                 onCreateRoom={() => openCompose("group")}
                 onJoinRoom={() => openCompose("join")}

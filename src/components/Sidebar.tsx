@@ -1,3 +1,4 @@
+import {readPreferences} from "../services/userPreferences";
 import { useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import type { RootState } from "../store/store";
@@ -49,6 +50,9 @@ export function Sidebar({ activeSection, unreadCount, notificationCount=0, onSec
 
   const [avatarImage, setAvatarImage] = useState(() => { try { return JSON.parse(localStorage.getItem(`lyra-local-profile-${userId}`) || "{}").avatar || ""; } catch { return ""; }});
   useEffect(() => { const update = () => {try {const saved = JSON.parse(localStorage.getItem(`lyra-local-profile-${userId}`) || "{}"); setAvatarImage(saved.avatar || ""); setSavedName(saved.displayName || "");} catch {setAvatarImage("");setSavedName("");}}; update(); window.addEventListener("lyra-profile-update",update); return () => window.removeEventListener("lyra-profile-update",update); }, [userId]);
+  const [language,setLanguage]=useState("vi");
+  useEffect(()=>{const refresh=()=>setLanguage(readPreferences(userId||"").language);refresh();window.addEventListener("lyra:settings",refresh);return ()=>window.removeEventListener("lyra:settings",refresh);},[userId]);
+  const english:Record<string,string>={"Tin nhắn":"Messages","Danh bạ":"Contacts","Nhóm":"Groups","Cuộc gọi":"Calls","Thư mục":"Folders","Yêu thích":"Favorites","Lưu trữ":"Archive","Thông báo":"Notifications","Cài đặt":"Settings"};
   const avatarText = displayName
       .slice(0, 2)
       .toUpperCase();
@@ -80,7 +84,7 @@ export function Sidebar({ activeSection, unreadCount, notificationCount=0, onSec
       {navItems.map((item) => {
         const isSettings = item.icon === 'settings';
         const selected = isSettings ? settingsOpen : !settingsOpen && activeSection === item.section;
-        const button = <button className={`nav-item ${selected ? 'is-active' : ''}`} type="button" title={item.label} aria-label={item.label} aria-current={selected ? "page" : undefined} onClick={() => isSettings ? onSettingsToggle() : onSectionChange(item.section)}><NavIcon name={item.icon} /><span>{item.label}</span>{item.icon === 'bell' && notificationCount>0 && <span className="nav-unread-badge">{notificationCount>99?"99+":notificationCount}</span>}{item.icon === 'message' && unreadCount > 0 && <span className="nav-unread-badge" aria-label={`${unreadCount} tin nhắn chưa đọc`}>{unreadCount > 99 ? '99+' : unreadCount}</span>}</button>;
+        const button = <button className={`nav-item ${selected ? 'is-active' : ''}`} type="button" title={item.label} aria-label={item.label} aria-current={selected ? "page" : undefined} onClick={() => isSettings ? onSettingsToggle() : onSectionChange(item.section)}><NavIcon name={item.icon} /><span>{language==="en"?english[item.label]:item.label}</span>{item.icon === 'bell' && notificationCount>0 && <span className="nav-unread-badge">{notificationCount>99?"99+":notificationCount}</span>}{item.icon === 'message' && unreadCount > 0 && <span className="nav-unread-badge" aria-label={`${unreadCount} tin nhắn chưa đọc`}>{unreadCount > 99 ? '99+' : unreadCount}</span>}</button>;
         return <div key={item.label}>{button}</div>;
       })}
     </nav>
