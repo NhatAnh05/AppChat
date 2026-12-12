@@ -70,3 +70,12 @@ export function copySelectedMessages(messages: ChatMessage[], currentUserId: str
     return `[${message.createdAt}] ${sender}: ${description}`;
   }).join('\n');
 }
+
+export function collectLoadedLinks(messages: ChatMessage[]) {
+  return messages.filter(isUserMessage).flatMap(message => {
+    const text = humanText(message);
+    if (parseMediaCollection(text)) return [];
+    const urls = [...new Set(text.match(/https?:\/\/[^\s<>"']+/gi) ?? [])];
+    return urls.flatMap(raw => {try {const url = new URL(raw.replace(/[.,;!?]+$/, '')); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return []; return [{url:url.href,messageId:message.id,sender:message.senderName??message.senderId}];} catch {return [];}});
+  });
+}

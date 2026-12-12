@@ -50,7 +50,7 @@ export function filterMessages(messages: ChatMessage[], query: string, f: Search
   const to = f.to ? Date.parse(`${f.to}T00:00:00+07:00`)+86400000 : Infinity;
   const sender=normalizeSearch(f.sender);
   return findLoadedMessages(messages,query).filter(m=>{
-    if(sender && !normalizeSearch(`${m.senderName??''} ${m.senderId}`).includes(sender))return false;
+    if(sender && normalizeSearch(m.senderId)!==sender)return false;
     if(f.from||f.to){const time=parseChatTime(m.createdAt);if(!Number.isFinite(time)||!(time>=from&&time<to))return false;}
     if(f.kind==='all')return true;
     const media=parseMediaCollection(humanText(m));

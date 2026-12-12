@@ -1,3 +1,5 @@
+import MediaViewer from "./MediaViewer";
+import MediaAttachment from "./MediaAttachment";
 import { isExpired } from "../services/messageEnhancements.ts";
 import {afterClear} from '../services/chatCustomization';
 import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '../services/sessionScope.ts';
@@ -18,7 +20,7 @@ import { roomChatId, roomNameFromChatId } from "../services/roomChatProtocol.ts"
 import { applyReactionEvent, type ReactionEvent, type ReactionState } from "../services/reactionState";
 import { readMessageBookmarks, saveMessageBookmarks, toggleMessageBookmark } from "../services/messageBookmarks.ts";
 import { emptyFilters, hasFilters, filterMessages, stableMessage, isHidden, isPinned, hiddenCount, restoreHidden, updatePreferences, type MessagePreferences, type SearchFilters } from "../services/p4MessageTools.ts";
-import { bookmarkId, collectLoadedMedia, copySelectedMessages, forwardContent, isUserMessage } from "../services/messageWorkspace.ts";
+import { bookmarkId, collectLoadedLinks, collectLoadedMedia, copySelectedMessages, forwardContent, isUserMessage } from "../services/messageWorkspace.ts";
 
 type MessageListProps = {
   clearedAt?:number;
@@ -34,7 +36,7 @@ type MessageListProps = {
   toolsOpen?: boolean;
   onCloseTools?: () => void;
 };
-type ViewMode = 'all' | 'saved' | 'media' | 'pinned';
+type ViewMode = 'all' | 'saved' | 'media' | 'pinned' | 'links';
 type MediaFilter = 'all' | 'image' | 'video' | 'file' | 'audio';
 type ForwardTarget = {id: string; name: string; kind: 'people' | 'group'};
 
@@ -64,6 +66,7 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
   const [advancedOpen,setAdvancedOpen]=useState(true);
   useEffect(()=>{if(toolsOpen){setDraftFilters(filters);setDraftSearch(search);}},[toolsOpen,filters,search]);
   const searching=Boolean(search.trim())||hasFilters(filters);
+  const [previewMedia,setPreviewMedia]=useState<ReturnType<typeof collectLoadedMedia>[number]|null>(null);
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('all');
   useEffect(()=>{if(requestedView){setView(requestedView);setSearch('');setFilters(emptyFilters());setMediaFilter('all');}},[requestedView,requestedViewSequence]);
   const [bookmarks, setBookmarks] = useState<string[]>(() => readMessageBookmarks(currentUserId, chatId));
@@ -106,6 +109,7 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
   const retry=async(m:ChatMessage)=>{if(m.sendStatus!=='failed'||!isPeopleChat||retrying.current.has(m.id))return;retrying.current.add(m.id);try{const confirmed=await peopleChatService.sendMessage(currentUserId,chatId,m.content,chatMessages.map(x=>x.id));if(confirmed&&isCurrentSession(workspaceSession)){dispatch(removeMessage({chatId,id:m.id}));dispatch(addMessage(confirmed));}}catch(e){if(isCurrentSession(workspaceSession)&&e instanceof UnconfirmedSendError)dispatch(setMessageStatus({chatId,id:m.id,status:'unconfirmed'}));setFeedback(e instanceof Error?e.message:'Gửi lại thất bại.');}finally{retrying.current.delete(m.id);}};
   const library = useMemo(() => collectLoadedMedia(visibleMessages), [visibleMessages]);
   const found = useMemo(() => filterMessages(visibleMessages,search,filters),[visibleMessages,search,filters]);
+  const links=collectLoadedLinks(found);
   const pinnedMessages=visibleMessages.filter(pinned);
   const hiddenTotal=hiddenCount(messagePreferences,chatId);
   const changePreference=(message:ChatMessage,action:'pin'|'hide')=>{
@@ -325,13 +329,13 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
       {history?.hasMore && !history.error && <button className="history-load-more" type="button" onClick={()=>loadPage(nextPage)} disabled={history.loading}>{history.loading && nextPage>1?'Đang tải tin nhắn cũ hơn...':'Tải tin nhắn cũ hơn'}</button>}
       {history?.error && (isPeopleChat ? <div className="history-error" role="alert"><span>{history.error}</span><button type="button" onClick={()=>loadPage(history.requestedPage??1,true)} disabled={history.loading}>Thử lại</button></div> : <div className="lyra-room-history-warning" role="status"><i className="bi bi-exclamation-circle" aria-hidden="true"/><div><strong>Chưa đồng bộ được lịch sử nhóm</strong><span>{visibleMessages.length?'Đang hiển thị tin đã có. Tin mới vẫn có thể đến khi kết nối hoạt động.':'Chưa có lịch sử được xác minh.'}</span><details><summary>Chi tiết lỗi</summary>{history.error}</details></div><button type="button" onClick={()=>loadPage(history.requestedPage??1,true)} disabled={history.loading}>Thử lại</button></div>)}
       {!firstPageLoaded && !history?.error && visibleMessages.length===0 && <p className="empty-messages">Đang tải lịch sử tin nhắn...</p>}
-      {view === 'media' && (firstPageLoaded || visibleMessages.length>0) ? <div className="lyra-workspace-gallery">
+      {view==='links' ? <div className="lyra-workspace-gallery">{links.length?links.map((link,i)=><article className="lyra-workspace-media-card" key={`${link.messageId}-${i}`}><strong style={{overflowWrap:'anywhere'}}>{link.url}</strong><small>{link.sender}</small><a href={link.url} target="_blank" rel="noopener noreferrer">Mở liên kết</a><button onClick={()=>jumpTo(link.messageId)}>Xem tin gốc</button></article>):<p>Chưa có liên kết phù hợp trong lịch sử đã tải.</p>}</div> : view === 'media' && (firstPageLoaded || visibleMessages.length>0) ? <div className="lyra-workspace-gallery">
         {mediaItems.length===0 ? <p className="empty-messages">Không có tệp tương ứng trong lịch sử đã tải.</p> : mediaItems.map(media => {
           const url=resolveLocalMediaUrl(media.url, window.location.origin, false);
           return <article className="lyra-workspace-media-card" key={`${media.messageId}-${media.index}`}>
-          {media.kind==='image'||media.kind==='gif' ? <img src={url} alt={media.name} loading="lazy" referrerPolicy="no-referrer"/> : <i className={`bi bi-${media.kind==='video'?'camera-video':media.kind==='audio'?'mic':'file-earmark-text'}`} aria-hidden="true"/>}
+          <MediaAttachment media={media} thumbnail onOpen={()=>setPreviewMedia(media)}/>
           <strong title={media.name}>{media.name}</strong><small>Gửi bởi {media.sender}</small>
-          <div><button type="button" onClick={()=>jumpTo(media.messageId)}>Xem tin</button><a href={url} rel="noopener noreferrer" target="_blank" referrerPolicy="no-referrer">Mở tệp</a></div>
+          <div><button type="button" onClick={()=>jumpTo(media.messageId)}>Xem tin</button><a href={url} rel="noopener noreferrer" target="_blank" referrerPolicy="no-referrer">Mở tệp</a><a href={url} download={media.name} target="_blank" rel="noopener noreferrer">Tải xuống</a></div>
         </article>;})}
       </div> : <>
         {shownMessages.length===0 && firstPageLoaded && !history?.loading && !history?.error && <p className="empty-messages">{searching?'Không tìm thấy tin nhắn phù hợp.':view==='saved'?'Chưa có tin nhắn đã lưu trong phần lịch sử đang tải.':view==='pinned'?'Chưa có tin ghim trong lịch sử đã tải.':'Không có tin nhắn hiển thị.'}</p>}
@@ -362,6 +366,7 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
       </div>
       </div>
       {isPeopleChat&&clock-controls.typing<6000&&clock>=controls.typing&&<small className="lyra-typing-note">{username} đang soạn tin nhắn…</small>}
+      {previewMedia&&<MediaViewer items={[previewMedia]} initialIndex={0} onClose={()=>setPreviewMedia(null)}/>}
       {toolsOpen && createPortal(<div className={`lyra-tools-modal-backdrop${document.querySelector('.theme-dark') ? ' theme-dark' : ''}`} onMouseDown={event => { if (event.target === event.currentTarget) onCloseTools?.(); }}>
         <section className="lyra-tools-dialog" role="dialog" aria-modal="true" aria-label="Công cụ tin nhắn">
           <header className="lyra-tools-dialog-header">
@@ -375,6 +380,7 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
               <button type="button" className={view==='pinned'?'is-active':''} onClick={()=>{setView('pinned');}}><i className="bi bi-pin-angle"/> Đã ghim ({pinnedMessages.length})</button>
               <button type="button" className={view==='media'?'is-active':''} onClick={() => { setView('media'); }}><i className="bi bi-images"/> Ảnh & tệp ({library.length})</button>
             </div>
+            <button type="button" className={view==='links'?'is-active':''} onClick={()=>setView('links')}><i className="bi bi-link-45deg"/> Liên kết ({collectLoadedLinks(visibleMessages).length})</button>
             <div className="lyra-tools-search-row">
               <button type="button" className={selecting?'is-active':''} onClick={() => { setSelecting(!selecting); setSelectedIds([]); setView('all'); onCloseTools?.(); }}><i className="bi bi-check2-square"/> Chọn nhiều</button>
             {view !== 'media' ? <label className="lyra-workspace-search"><i className="bi bi-search" aria-hidden="true"/>
@@ -396,7 +402,7 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
               {draftFilters.from&&draftFilters.to&&draftFilters.from>draftFilters.to&&<small role="alert">Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.</small>}
               </div>}
             </section>}
-            <div className="lyra-tools-filter-actions"><button type="button" onClick={()=>{setDraftSearch('');setDraftFilters(emptyFilters());setMediaFilter('all');}}><i className="bi bi-arrow-counterclockwise"/> Xóa bộ lọc</button><button type="button" disabled={view!=='media'&&Boolean(draftFilters.from&&draftFilters.to&&draftFilters.from>draftFilters.to)} onClick={()=>{setSearch(view==='media'?'':draftSearch);setFilters(view==='media'?emptyFilters():draftFilters);onCloseTools?.();}}><i className="bi bi-funnel"/> Áp dụng</button></div>
+            <div className="lyra-tools-filter-actions"><button type="button" onClick={()=>{setDraftSearch('');setDraftFilters(emptyFilters());setSearch('');setFilters(emptyFilters());setMediaFilter('all');}}><i className="bi bi-arrow-counterclockwise"/> Xóa bộ lọc</button><button type="button" disabled={view!=='media'&&Boolean(draftFilters.from&&draftFilters.to&&draftFilters.from>draftFilters.to)} onClick={()=>{setSearch(view==='media'?'':draftSearch);setFilters(view==='media'?emptyFilters():draftFilters);onCloseTools?.();}}><i className="bi bi-funnel"/> Áp dụng</button></div>
             {hiddenTotal>0&&<button type="button" onClick={()=>{try{onMessagePreferences(restoreHidden(messagePreferences,chatId));setFeedback('Đã khôi phục tin ẩn cục bộ.');}catch(error){setFeedback(error instanceof Error?error.message:'Không lưu được thay đổi.');}onCloseTools?.();}}>Khôi phục {hiddenTotal} tin đã ẩn ở phía bạn</button>}
             <small className="lyra-tools-note"><i className="bi bi-cloud-check-fill"/> Chỉ tìm trong tin nhắn đã tải của cuộc trò chuyện hiện tại, ngày theo giờ Việt Nam.</small>
             <details><summary>Tính năng cần API máy chủ</summary><small>Các thao tác mở rộng dùng giao thức LyraChat trên SEND_CHAT, cần client tương thích. API giảng viên chưa được xác minh hỗ trợ trực tiếp. Xác nhận gửi không đồng nghĩa người nhận đã đọc.</small></details>

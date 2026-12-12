@@ -1,3 +1,4 @@
+import {normalizeSearch} from '../services/messageWorkspace';
 import { useState } from 'react';
 import type { Chat } from '../types/chat';
 type Folder = {id:string; name:string; color:string; icon?:string; chats:string[]};
@@ -12,7 +13,7 @@ export function FolderDirectory({userId,chats,onOpen}:{userId:string;chats:Chat[
  const [folderSort,setFolderSort]=useState('created'); const [moveId,setMoveId]=useState(''); const [destination,setDestination]=useState(''); const [icon,setIcon]=useState('folder');
  const [editor,setEditor]=useState<'new'|'rename'|'add'|'move'|null>(null); const [name,setName]=useState(''); const [color,setColor]=useState(colors[0]); const [chosen,setChosen]=useState<string[]>([]); const [error,setError]=useState('');
  const folder=folders.find(f=>f.id===selected); const available=folder?chats.filter(c=>folder.chats.includes(c.id)):[];
- const matches=(a:string,b:string)=>a.toLocaleLowerCase('vi').includes(b.trim().toLocaleLowerCase('vi'));
+ const matches=(a:string,b:string)=>normalizeSearch(a).includes(normalizeSearch(b));
  const rows=available.filter(c=>matches(c.displayName??c.name,search)||matches(c.lastMessage,search));
  if(sort==='recent')rows.sort((a,b)=>(b.lastActivity??0)-(a.lastActivity??0));else rows.sort((a,b)=>(a.displayName??a.name).localeCompare(b.displayName??b.name,'vi')*(sort==='az'?1:-1));
  const unread=(f:Folder)=>chats.filter(c=>f.chats.includes(c.id)).reduce((n,c)=>n+(c.unreadCount??0),0);
