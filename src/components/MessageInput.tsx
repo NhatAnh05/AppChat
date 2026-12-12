@@ -12,7 +12,7 @@ import { peopleChatService, UnconfirmedSendError } from "../services/peopleChatS
 import { sendRoomMessage } from "../services/roomChatService.ts";
 import { roomNameFromChatId } from "../services/roomChatProtocol.ts";
 import { MAX_MEDIA_ATTACHMENTS, makeMediaMessage } from "../services/mediaMessages.ts";
-import { uploadMedia } from "../services/mediaUpload";
+import { uploadMedia, validateMediaFile } from "../services/mediaUpload";
 import { type LyraMediaKind } from "../services/mediaMessage";
 import { makeControl, makeReply, makeExpiring, type ReplyReference } from "../services/messageInteractions";
 import type { AppDispatch, RootState } from "../store/store";
@@ -186,7 +186,8 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
     if (!files.length || mediaDraft || sendBusyRef.current || !isCurrentSession(workspaceSession)) return;
     if (files.length > MAX_MEDIA_ATTACHMENTS) {setInputError(`Chọn tối đa ${MAX_MEDIA_ATTACHMENTS} tệp mỗi lần.`);return;}
     if (files.some(file=>!file.size||file.size>25*1024*1024)) {setInputError('Mỗi tệp phải lớn hơn 0 và không vượt 25 MiB.');return;}
-    setInputError('');setMediaDraft(files.map(file=>({file,kind})));
+    try { files.forEach(file=>validateMediaFile(file,kind)); } catch(error) { setInputError(error instanceof Error?error.message:String(error)); return; }
+    setInputError('');setMediaDraft(files.map(file=>({file,kind}))); 
   };
 
   const kindFromFile = (file: File): LyraMediaKind => file.type === 'image/gif' ? 'gif' :
@@ -212,10 +213,11 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
     assertCurrentSession(workspaceSession);
     const encoded=replyTo?makeReply(value,replyTo):value;
     if(encodeChatContent(encoded).length>10000)throw new Error('Album vượt giới hạn 10000 ký tự API. Hãy bỏ bớt tệp hoặc rút ngắn chú thích.');
+    setUncertainId(null);setInputError('');
+    try { await sendContent(encoded,false,workspaceSession); onCancelReply?.(); }
+    catch(error) { setInputError(error instanceof Error?error.message:String(error)); }
+    // Failed or unconfirmed sends are retained in the message bubble; do not resend from the draft.
     if(mediaDraft?.some(row=>row.kind==='audio'))voice.clearFile();
-    setMediaDraft(null);setUncertainId(null);setInputError('');
-    try{await sendContent(encoded,false,workspaceSession);onCancelReply?.();}
-    catch(error){setInputError(error instanceof Error?error.message:'Không gửi được album. Kiểm tra lịch sử trước khi gửi lại.');}
   };
   return (
       <form className={`message-input-container ${replyTo || visibleError ? "has-reply" : ""}`} onSubmit={handleSubmit}

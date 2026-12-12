@@ -27,10 +27,9 @@ export function mediaMime(file: Pick<File,'name'|'type'>): string {
 }
 export const MAX_FILE_SIZE = 25 * 1024 * 1024;
 
-export async function uploadMedia(file: File, kind: LyraMediaKind, user: string, target: string, isGroup: boolean, session = currentSessionSignal(), options?: {signal:AbortSignal; onProgress:(percent:number)=>void}): Promise<LyraMedia> {
-  assertCurrentSession(session);
-  const endpoint = mediaEndpoint(user, target, isGroup);
+export function validateMediaFile(file: Pick<File,'name'|'type'|'size'>, kind: LyraMediaKind): void {
   const mime = mediaMime(file);
+  if (!Object.values(fileTypes).includes(mime)) throw new Error(`Định dạng không hỗ trợ: ${file.name}`);
   if (!file.size) throw new Error("Tệp rỗng không thể gửi.");
   if (file.size > MAX_FILE_SIZE) throw new Error("Tệp vượt quá 25 MB.");
   if (kind === "image" && !mime.startsWith("image/")) throw new Error("Hãy chọn tệp ảnh.");
@@ -38,6 +37,14 @@ export async function uploadMedia(file: File, kind: LyraMediaKind, user: string,
   if (kind === "gif" && mime !== "image/gif") throw new Error("Hãy chọn tệp GIF.");
 
   if (kind === "audio" && !["audio/webm","audio/mp4","audio/wav"].includes(mime)) throw new Error("Định dạng ghi âm không được hỗ trợ.");
+
+}
+
+export async function uploadMedia(file: File, kind: LyraMediaKind, user: string, target: string, isGroup: boolean, session = currentSessionSignal(), options?: {signal:AbortSignal; onProgress:(percent:number)=>void}): Promise<LyraMedia> {
+  assertCurrentSession(session);
+  const endpoint = mediaEndpoint(user, target, isGroup);
+  const mime = mediaMime(file);
+  validateMediaFile(file, kind);
 
   const signal=options?AbortSignal.any([session,options.signal]):session;
   let response: Response;
