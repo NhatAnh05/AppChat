@@ -11,6 +11,7 @@ const cache=new Map<string,Notice[]>();
 export function notices(user:string){return cache.get(key(user))??readNotices(user)}
 function write(user:string,rows:Notice[]){cache.set(key(user),rows);try{localStorage.setItem(key(user),JSON.stringify(rows))}catch{/* memory fallback */}window.dispatchEvent(new Event('lyra:notices'));}
 export function markNotice(user:string,id?:string){write(user,notices(user).map(n=>!id||n.id===id?{...n,read:true}:n));}
+export function markConversationNoticesRead(user:string,chatId:string){const rows=notices(user);const match=(n:Notice)=>!n.read&&n.chatId?.trim().toLowerCase()===chatId.trim().toLowerCase()&&['message','group','mention','group-invite'].includes(n.kind);if(rows.some(match))write(user,rows.map(n=>match(n)?{...n,read:true}:n));}
 export function removeNotice(user:string,id:string){write(user,notices(user).filter(n=>n.id!==id));}
 let audio:AudioContext|undefined;
 export async function unlockNoticeSound(){try{audio??=new AudioContext();await audio.resume()}catch{/* browser restriction */}}

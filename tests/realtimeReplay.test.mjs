@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { realtimeMessageId } from '../src/services/serverMessage.ts';
+import { mergeChatHistory } from '../src/services/chatHistoryReconciliation.ts';
+const wire={name:'A',to:'B',type:0,mes:'hi',createAt:'2026-12-12 09:00:00'};
+const live={id:realtimeMessageId(wire),chatId:'A',senderId:'A',recipientId:'B',type:0,content:'hi',createdAt:wire.createAt};
+test('timestamped replay has stable identity',()=>{assert.equal(realtimeMessageId({...wire}),live.id);assert.notEqual(realtimeMessageId({...wire,createAt:'2026-12-12 09:00:01'}),live.id);assert.equal(realtimeMessageId({...wire,id:42}),'42');});
+test('replayed live event after history reconciliation stays one row',()=>{const merged=mergeChatHistory([live],[{...live,id:'42'}]);assert.equal(merged.length,1);assert.equal(mergeChatHistory(merged,[live]).length,1);});
+test('distinct authoritative IDs retain repeated text',()=>{assert.equal(mergeChatHistory([],[{...live,id:'42'},{...live,id:'43'}]).length,2);});
+test('no timestamp or ID does not discard legitimate identical messages',()=>{const x={...wire,createAt:undefined};assert.notEqual(realtimeMessageId(x),realtimeMessageId(x));});

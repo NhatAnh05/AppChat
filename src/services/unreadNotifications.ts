@@ -15,7 +15,7 @@ export type UnreadLedger = {
 const MAX_KNOWN = 12000;
 const MAX_PER_CHAT = 300;
 export const emptyUnreadLedger = (): UnreadLedger => ({version: 1, initialized: false, initializedChats: [], known: [], unread: {}});
-const eligible=(message:ChatMessage)=>!message.id.startsWith('unverified:backup:')&&parseInteraction(message.content)?.kind!=='reaction'&&Boolean(message.content.trim());
+const eligible=(message:ChatMessage)=>!message.id.startsWith('unverified:backup:')&&!['reaction','control'].includes(parseInteraction(message.content)?.kind??'')&&Boolean(message.content.trim());
 const normalize = (value: string): string => value.trim().toLocaleLowerCase();
 const hash = (text: string): string => {
   let value = 2166136261;

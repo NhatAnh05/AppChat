@@ -21,7 +21,7 @@ export function mergeChatHistory(previous: ChatMessage[], page: ChatMessage[]): 
     if (provisional(m)) continue;
     const old=stable.get(m.id);
     stable.set(m.id, {...m,...(old && old.historyPage===undefined?{historyPage:undefined}:{}),...(old?.sendStatus==='confirmed'?{sendStatus:'confirmed' as const}:{}),
-      ...(old?.reconciledLiveId?{reconciledLiveId:old.reconciledLiveId}:{})});
+      ...(old?.orderAt || (old && old.createdAt!==m.createdAt)?{orderAt:old.orderAt??old.createdAt}:{}),...(old?.displayId?{displayId:old.displayId}:{}),...(old?.reconciledLiveId?{reconciledLiveId:old.reconciledLiveId}:{})});
   }
   const pending = [...new Map([...previous,...page].filter(provisional).map(m=>[m.id,m])).values()];
   const rows=[...stable.values()];
@@ -42,7 +42,7 @@ export function mergeChatHistory(previous: ChatMessage[], page: ChatMessage[]): 
     if(!group.every((m,i)=>matches(m,sorted[i])))continue;
     group.forEach((m,i)=>{
       used.add(m.id);
-      stable.set(sorted[i].id,{...sorted[i],reconciledLiveId:m.id,...(m.sendStatus==='confirmed'?{sendStatus:'confirmed' as const}:{})});
+      stable.set(sorted[i].id,{...sorted[i],reconciledLiveId:m.id,orderAt:m.orderAt??m.createdAt,...(m.displayId?{displayId:m.displayId}:{}),...(m.sendStatus==='confirmed'?{sendStatus:'confirmed' as const}:{})});
     });
   }
   // Local sends never get confirmed by history. Link only a single previously
@@ -64,9 +64,9 @@ export function mergeChatHistory(previous: ChatMessage[], page: ChatMessage[]): 
 /** Render one bubble for a linked send, but explicitly report that its ACK is missing. */
 export function historyDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   const stableIds=new Set(messages.filter(m=>!provisional(m)).map(m=>m.id));
-  const linked=new Set(messages.filter(m=>m.sendStatus==='unconfirmed'&&m.historyMatchId&&stableIds.has(m.historyMatchId)).map(m=>m.historyMatchId));
+  const linked=new Map(messages.filter(m=>m.sendStatus==='unconfirmed'&&m.historyMatchId&&stableIds.has(m.historyMatchId)).map(m=>[m.historyMatchId!,m]));
   return messages.filter(m=>!(m.sendStatus==='unconfirmed'&&m.historyMatchId&&stableIds.has(m.historyMatchId)))
-    .map(m=>linked.has(m.id)?{...m,sendStatus:'unconfirmed' as const,historyMatchId:m.id}:m);
+    .map(m=>{const local=linked.get(m.id);return local?{...m,sendStatus:'unconfirmed' as const,historyMatchId:m.id,displayId:local.displayId??local.id,orderAt:local.orderAt??local.createdAt}:m;});
 }
 
 /** The banner is tied to the exact attempted send, not any other matching text. */

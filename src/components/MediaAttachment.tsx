@@ -2,7 +2,9 @@ import AudioWave from './AudioWave';
 import DocumentPreview from './DocumentPreview';
 import {ownMediaUrl} from '../services/mediaAccess.ts';
 import { useState } from 'react';
-import { resolveLocalMediaUrl, type LyraMedia } from '../services/mediaMessage';
+import type { LyraMedia } from '../services/mediaMessage';
+import {useResolvedMedia} from '../services/useResolvedMedia.ts';
+import {isInlineUrl} from '../services/hybridMediaProtocol.ts';
 import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '../services/sessionScope.ts';
 
 function formatSize(size:number|undefined):string {
@@ -20,8 +22,10 @@ export default function MediaAttachment({media,thumbnail=false,onOpen}:{media:Ly
   const [attempt,setAttempt]=useState(0);
   const [downloadBusy,setDownloadBusy]=useState(false);
   const [downloadError,setDownloadError]=useState('');
-  const url = resolveLocalMediaUrl(media.url, window.location.origin, false);
-  const ownMedia=new URL(url).origin===window.location.origin && new URL(url).pathname.startsWith('/api/media/');
+  const resolved=useResolvedMedia(media.url);
+  const url=resolved.url;
+  const ownMedia=Boolean(url)&&(Boolean(resolved.peer)||isInlineUrl(url)||Boolean(ownMediaUrl(media.url)));
+  if(resolved.peer&&!url)return <div className="lyra-media-fallback"><i className="bi bi-file-earmark-arrow-down"/><strong>{media.name}</strong><small>{formatSize(media.size)} · WebRTC P2P{resolved.peer.scope==='room'?' · Nhóm':''}</small><button type="button" disabled={resolved.busy} onClick={resolved.receive}>{resolved.busy?'Đang nhận…':'Nhận tệp trực tiếp'}</button><small role="status">{resolved.error||'Người gửi cần online trên thiết bị có tệp gốc.'}</small></div>;
   const download=async()=>{
     if(downloadBusy)return;
     const session=currentSessionSignal();
@@ -41,14 +45,15 @@ export default function MediaAttachment({media,thumbnail=false,onOpen}:{media:Ly
     <i className="bi bi-exclamation-circle" aria-hidden="true" />
     <span>Không tải được {media.kind==='video'?'video':media.kind==='audio'?'ghi âm':'ảnh'}. Tệp có thể đã mất hoặc bạn chưa có quyền truy cập.</span>
     <button type="button" onClick={retry}>Thử lại</button>
-    <a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Mở tệp</a>
+    {!resolved.peer&&!isInlineUrl(url)&&<a href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Mở tệp</a>}
   </div>;
   return <div className="chat-media" style={!thumbnail&&['image','gif','video'].includes(media.kind)?{width:visualWidth,maxWidth:'100%'}:undefined}>
     {(media.kind==='image'||media.kind==='gif')&&<button type="button" className="lyra-visual-media lyra-viewer-trigger" onClick={onOpen} aria-label={`Xem ${media.name}`}><img key={attempt} src={url} alt={media.name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onLoad={e=>fitVisual(e.currentTarget.naturalWidth,e.currentTarget.naturalHeight)} onError={()=>setFailed(true)} /></button>}
     {media.kind==='video'&&<video className="lyra-visual-media" key={attempt} src={url} controls playsInline preload="metadata" onLoadedMetadata={e=>fitVisual(e.currentTarget.videoWidth,e.currentTarget.videoHeight)} onError={()=>setFailed(true)} />}
+    {(media.kind==='image'||media.kind==='gif')&&ownMedia&&<><button type="button" className="lyra-file-download" disabled={downloadBusy} onClick={()=>void download()}>Tải ảnh gốc</button>{downloadError&&<p role="alert">{downloadError}</p>}</>}
     {media.kind==='video'&&ownMedia&&<><button type="button" className="lyra-file-download" disabled={downloadBusy} onClick={()=>void download()}>{downloadBusy?'Đang tải…':'Tải video gốc'}</button>{downloadError&&<p role="alert">{downloadError}</p>}</>}
     {media.kind==='audio'&&<><AudioWave key={attempt} url={url} name={media.name} onError={()=>setFailed(true)}/>{ownMedia&&<button type="button" className="lyra-file-download" disabled={downloadBusy} onClick={()=>void download()}>{downloadBusy?'Đang tải…':'Tải ghi âm'}</button>}{downloadError&&<p role="alert" className="lyra-file-error">{downloadError}</p>}</>}
-    {media.kind==='file'&&ownMediaUrl(media.url)&&/\.(pdf|txt|csv)$/i.test(media.name)&&<button type="button" className="lyra-file-download" onClick={()=>setPreviewOpen(true)}><i className="bi bi-eye"/> Xem trước</button>}
+    {media.kind==='file'&&ownMedia&&/\.(pdf|txt|csv)$/i.test(media.name)&&<button type="button" className="lyra-file-download" onClick={()=>setPreviewOpen(true)}><i className="bi bi-eye"/> Xem trước</button>}
     {previewOpen&&<DocumentPreview url={url} name={media.name} onClose={()=>setPreviewOpen(false)}/>}
     {media.kind==='file'&&ownMedia&&<><button type="button" className="lyra-file-card lyra-file-download" disabled={downloadBusy} onClick={()=>void download()}>
       <i className="bi bi-file-earmark-arrow-down" aria-hidden="true" />

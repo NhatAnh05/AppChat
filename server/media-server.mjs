@@ -81,7 +81,7 @@ function allowRate(user, method) {
   if (!rate.has(key) && rate.size >= 1000) return false;
   const value = rate.get(key) || {until:now+60000,count:0};
   value.count++; rate.set(key,value);
-  return value.count <= (method==='POST'?10:120);
+  return value.count <= (method==='POST'?(localEnabled&&user==='local-workspace'?40:10):(localEnabled&&user==='local-workspace'?240:120));
 }
 const begins = (buffer, hex) => buffer.subarray(0,hex.length/2).equals(Buffer.from(hex,'hex'));
 function validContent(buffer, ext) {
@@ -127,7 +127,7 @@ const server = http.createServer(async (req,res) => {
   if (local) {
     if (!localEnabled || !safeEqual(req.headers['x-lyra-local-gateway'],localKey)) return deny(req,res,403,'Chế độ media thử nghiệm chỉ mở qua Vite localhost.');
     if (req.method==='GET' && pathname==='/api/media/local/health') return json(res,200,{ok:true,mode:'local-sandbox'});
-  } else if (!enabled) return deny(req,res,503,'Media chưa cấu hình cổng xác thực. Chạy npm run dev:full -- --local-media để thử trên cùng máy.');
+  } else if (!enabled) return deny(req,res,503,'Media chưa cấu hình cổng xác thực. Dùng npm run dev:media để thử trên cùng máy (tài khoản test).');
   const match = /^\/api\/media\/(?:local\/)?files\/([A-Za-z0-9_-]+)(?:\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+))?$/.exec(pathname);
   if (!match) return deny(req,res,404,'Không tìm thấy đường dẫn.');
   const [,encoded,id] = match;
@@ -196,4 +196,4 @@ server.on('error',error=>{
   else console.error(`Media Server: ${error.message}`);
   process.exitCode=1;
 });
-server.listen(port,host,()=>{console.log(`LyraChat media: http://${host}:${server.address().port} (${localEnabled?'local sandbox enabled; production auth unchanged':enabled?'trusted gateway required':'disabled: missing MEDIA_GATEWAY_SECRET'})`);if(process.send)process.send({type:'media-ready'});});
+server.listen(port,host,()=>{console.log(`LyraChat media: http://${host}:${server.address().port} (${localEnabled?'local sandbox enabled; production auth unchanged':enabled?'trusted gateway required':'disabled: missing MEDIA_GATEWAY_SECRET'})`);if(process.send)process.send({type:'media-ready',port:server.address().port});});

@@ -9,7 +9,8 @@ import { useDispatch, useSelector, useStore } from 'react-redux'
 import { addMessage, replaceMessage, setMessageStatus, fetchPeopleChatHistory, fetchRoomChatHistory } from '../features/messages/messagesSlice'
 import type { AppDispatch, RootState } from '../store/store'
 import { isHidden } from '../services/p4MessageTools.ts';
-import { resolveLocalMediaUrl } from '../services/mediaMessage.ts';
+import {useResolvedMedia} from '../services/useResolvedMedia.ts';
+function DetailMediaThumb({url,name}:{url:string;name:string}){const resolved=useResolvedMedia(url);return resolved.url?<img alt={name} src={resolved.url} referrerPolicy="no-referrer"/>:<i className="bi bi-image" aria-label={name}/>;}
 import { parseInteraction } from '../services/messageInteractions';
 import type { MessagePreferences } from "../services/p4MessageTools.ts";
 import MessageList from './MessageList'
@@ -262,7 +263,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                       <button onClick={()=>{setDetailOpen(false);setToolsOpen(true);}}><i className="bi bi-three-dots"/>Khác</button>
                     </div>
                     <div className="conversation-info-sections">
-                    <section className="conversation-info-media"><button className="conversation-info-row" onClick={()=>openDetailView('media')}><i className="bi bi-images"/><strong>Ảnh, video, tệp</strong><span>{detailMedia.length} mục</span><i className="bi bi-chevron-right"/></button><div className="conversation-info-thumbs">{detailMedia.filter(m=>m.kind==='image'||m.kind==='gif').slice(-3).map(m=><button key={`${m.messageId}-${m.index}`} onClick={()=>openDetailView('media')}><img alt={m.name} src={resolveLocalMediaUrl(m.url,window.location.origin,false)} referrerPolicy="no-referrer"/></button>)}<button onClick={()=>openDetailView('media')}>+ Xem tất cả</button></div></section>
+                    <section className="conversation-info-media"><button className="conversation-info-row" onClick={()=>openDetailView('media')}><i className="bi bi-images"/><strong>Ảnh, video, tệp</strong><span>{detailMedia.length} mục</span><i className="bi bi-chevron-right"/></button><div className="conversation-info-thumbs">{detailMedia.filter(m=>m.kind==='image'||m.kind==='gif').slice(-3).map(m=><button key={`${m.messageId}-${m.index}`} onClick={()=>openDetailView('media')}><DetailMediaThumb url={m.url} name={m.name}/></button>)}<button onClick={()=>openDetailView('media')}>+ Xem tất cả</button></div></section>
                     <details><summary className="conversation-info-row"><i className="bi bi-link-45deg"/><strong>Liên kết đã chia sẻ</strong><span>{detailLinks.length} link</span><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content">{detailLinks.length?detailLinks.map(url=><a key={url} href={url} target="_blank" rel="noopener noreferrer">{url}</a>):'Chưa có liên kết trong lịch sử đã tải.'}</div></details>
                     <button className="conversation-info-row" onClick={()=>openDetailView('all')}><i className="bi bi-calendar3"/><strong>Lịch sử cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></button>
                     <details><summary className="conversation-info-row"><i className="bi bi-sliders"/><strong>Cài đặt cuộc trò chuyện</strong><i className="bi bi-chevron-right"/></summary><div className="conversation-info-content">{customizationPanel}<button disabled={!onToggleFavorite} onClick={onToggleFavorite}>{isFavorite?'Bỏ yêu thích':'Thêm vào yêu thích'}</button></div></details>

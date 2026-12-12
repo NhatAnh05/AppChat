@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {inlineUrl,isInlineUrl,peerUrl,parsePeerUrl,sha256,INLINE_BYTES,sameRef} from '../src/services/hybridMediaProtocol.ts';
+import {encodeMediaCollection,parseMediaCollection} from '../src/services/mediaMessage.ts';
+import {isSafeMediaUrl} from '../src/services/mediaProtocol.ts';
+import {encodeChatContent,decodeChatContent} from '../src/services/chatContentCodec.ts';
+import {uploadMedia} from '../src/services/mediaUpload.ts';
+import {currentSessionSignal} from '../src/services/sessionScope.ts';
+const bytes=new Uint8Array(INLINE_BYTES).map((_,i)=>i%256);
+const ref={id:'12345678-1234-4321-1234-123456789012',owner:'Alice',peer:'Bob',mime:'video/mp4',size:5000,sha256:'a'.repeat(64)};
+test('inline round trip exact bytes through chat codec, bounded to wire limit',async()=>{for(const [mime,kind] of [['image/jpeg','image'],['audio/wav','audio'],['video/mp4','video'],['application/pdf','file']]){const url=inlineUrl(mime,bytes);const wire=encodeChatContent(encodeMediaCollection([{kind,url,name:'tệp thử',size:bytes.length}],'chú thích'));assert.ok(wire.length<10000);const result=parseMediaCollection(decodeChatContent(wire));assert.equal(result.items[0].kind,kind);assert.deepEqual(new Uint8Array(await (await fetch(result.items[0].url)).arrayBuffer()),bytes);}});
+test('reject unsafe data URLs and malformed payloads',()=>{for(const url of ['data:text/html;base64,PGgxPg==','data:image/svg+xml;base64,PHN2Zz4=','data:image/png;base64,AAAAA','data:image/png;base64,','blob:https://example.com/abc','javascript:alert(1)'])assert.equal(isSafeMediaUrl(url),false);assert.throws(()=>inlineUrl('image/png',new Uint8Array(INLINE_BYTES+1)));});
+test('P2P descriptor round trip and authorization binding',()=>{const url=peerUrl(ref);assert.deepEqual(parsePeerUrl(url),ref);assert.equal(sameRef(ref,{...ref,peer:'BOB'}),true);assert.equal(sameRef(ref,{...ref,peer:'Mallory'}),false);assert.equal(sameRef(ref,{...ref,sha256:'b'.repeat(64)}),false);assert.throws(()=>peerUrl({...ref,size:26*1024*1024}));assert.throws(()=>peerUrl({...ref,mime:'text/html'}));assert.equal(parseMediaCollection(encodeMediaCollection([{kind:'video',url,name:'clip.mp4',size:5000}])).items[0].url,url);});
+test('SHA-256 verifies byte identity',async()=>{assert.equal(await sha256(new TextEncoder().encode('abc').buffer),'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');});
+test('uploadMedia prepares Base64 without any HTTP upload',async()=>{const original=globalThis.fetch;globalThis.fetch=()=>{throw Error('unexpected HTTP')};try{const result=await uploadMedia(new File(['test'],'example.txt',{type:'text/plain'}),'file','Alice','Bob',false,currentSessionSignal());assert.ok(isInlineUrl(result.url));assert.equal(result.size,4);}finally{globalThis.fetch=original;}});
+test('oversized files never sent; album group inline limit is honored',async()=>{await assert.rejects(uploadMedia(new File([new Uint8Array(25*1024*1024+1)],'x.mp4',{type:'video/mp4'}),'video','Alice','Team',true),/25 MB/);await assert.rejects(uploadMedia(new File([new Uint8Array(4097)],'x.mp4',{type:'video/mp4'}),'video','Alice','Team',true),/WebRTC/);const small=await uploadMedia(new File(['text'],'x.txt',{type:'text/plain'}),'file','Alice','Team',true);assert.ok(isInlineUrl(small.url));});

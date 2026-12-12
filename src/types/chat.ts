@@ -25,6 +25,8 @@ export type ChatMessage = {
   content: string;
   createdAt: string;
   orderAt?: string;
+  /** UI-only identity, preserved across optimistic, ACK and history rows. */
+  displayId?: string;
   /** Page provenance for notification baselining; never a delivery receipt. */
   historyPage?: number;
   /** Portable backup copies cannot serve as server confirmation. */

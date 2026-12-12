@@ -1,3 +1,4 @@
+import {messageDisplayId} from '../services/messageDisplayOrder.ts';
 import { linkHost } from "../services/messageEnhancements.ts";
 import AlbumDownload from './AlbumDownload';
 import { Link } from "react-router-dom";
@@ -54,7 +55,7 @@ export default function MessageItem({ message, currentUserId, reactions = [], cu
   const recipient = message.recipientName ? ` đến ${message.recipientName}` : "";
 
   return (
-    <div id={`lyra-message-${message.id}`} className={`message-row ${isSent ? "sent" : "received"} ${selecting ? "is-selecting" : ""} ${selected ? "lyra-selected-message" : ""} ${highlighted ? "lyra-search-hit" : ""}`}>
+    <div id={`lyra-message-${message.id}`} data-display-id={messageDisplayId(message)} className={`message-row ${isSent ? "sent" : "received"} ${selecting ? "is-selecting" : ""} ${selected ? "lyra-selected-message" : ""} ${highlighted ? "lyra-search-hit" : ""}`}>
       {viewerIndex!==null && viewerItems[viewerIndex] && <MediaViewer items={viewerItems} initialIndex={viewerIndex} onClose={()=>setViewerIndex(null)}/>}
       {selecting && <input type="checkbox" className="lyra-workspace-checkbox" aria-label={`Chọn tin nhắn của ${senderName}`} checked={selected} onChange={onSelect} />}
       <div className="message-content-wrap">

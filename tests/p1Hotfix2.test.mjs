@@ -12,7 +12,8 @@ test('Hotfix 2: legacy generic MP4/JPG/GIF media infer supported visual kind and
 });
 test('Hotfix 2: only capability-bearing local sandbox URLs rebase to a current loopback origin',()=>{
  const path='/api/media/local/files/YWJj/12345678-abcd-1234-9876-1234567890ab.gif?cap='+'a'.repeat(64);
- const old='http://localhost:5173'+path, current='http://127.0.0.1:5174';
+ const old='http://localhost:5173'+path, current='http://127.0.0.1:5173';
+ assert.equal(resolveLocalMediaUrl(old,'http://127.0.0.1:5174',true),old);
  assert.equal(resolveLocalMediaUrl(old,current,true),current+path);
  for(const source of [old.replace('localhost','example.test'),old.split('?')[0],old.replace('/local/','/'),old.replace('http://','https://'),old.replace('localhost','evil@localhost')])assert.equal(resolveLocalMediaUrl(source,current,true),source);
  assert.equal(resolveLocalMediaUrl(old,current,false),old);

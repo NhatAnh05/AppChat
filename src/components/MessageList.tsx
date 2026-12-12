@@ -1,20 +1,22 @@
+import {parsePeerUrl,isInlineUrl} from '../services/hybridMediaProtocol.ts';
 import MediaViewer from "./MediaViewer";
 import MediaAttachment from "./MediaAttachment";
 import { isExpired } from "../services/messageEnhancements.ts";
 import {afterClear} from '../services/chatCustomization';
 import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '../services/sessionScope.ts';
 import { resolveLocalMediaUrl, mediaMessagePreview } from "../services/mediaMessage.ts";
+import { compareMessageDisplay, messageDisplayId } from '../services/messageDisplayOrder.ts';
 import { historyDisplayMessages } from "../services/chatHistoryReconciliation.ts";
 import { parseChatTime } from "../utils/chatTime";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { createPortal } from "react-dom";
-import { fetchPeopleChatHistory, fetchRoomChatHistory, addMessage, removeMessage, setMessageStatus } from "../features/messages/messagesSlice";
+import { fetchPeopleChatHistory, fetchRoomChatHistory, addMessage, replaceMessage, setMessageStatus } from "../features/messages/messagesSlice";
 import type { AppDispatch, RootState } from "../store/store";
 import type { ChatMessage } from "../types/chat";
 import MessageItem from "./MessageItem";
 import { parseInteraction, visibleMessageContent, makeReaction, makeControl, type ControlKind, type ReplyReference } from "../services/messageInteractions";
-import { peopleChatService, UnconfirmedSendError } from "../services/peopleChatService";
+import { peopleChatService, UnconfirmedSendError, canSendBackgroundControls } from "../services/peopleChatService";
 import { sendRoomMessage } from "../services/roomChatService.ts";
 import { roomChatId, roomNameFromChatId } from "../services/roomChatProtocol.ts";
 import { applyReactionEvent, type ReactionEvent, type ReactionState } from "../services/reactionState";
@@ -53,6 +55,7 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
   // follow mode if an image expands the content before the event fires.
   const expectedScrollTop = useRef<number | null>(null);
   const scrollAnchor = useRef<{id:string;top:number}|null>(null);
+  const readingAnchor = useRef<{id:string;top:number}|null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const messages = useSelector((state: RootState) => state.messages.messages);
   const history = useSelector((state: RootState) => state.messages.historyByChat[chatId]);
@@ -78,7 +81,7 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
   const [feedback, setFeedback] = useState('');
 
   const chatMessages = useMemo(() => messages.filter(message => message.chatId === chatId && afterClear(parseChatTime(message.createdAt),clearedAt))
-    .slice().sort((a, b) => parseChatTime(a.orderAt ?? a.createdAt) - parseChatTime(b.orderAt ?? b.createdAt)), [messages, chatId,clearedAt]);
+    .slice().sort(compareMessageDisplay), [messages, chatId,clearedAt]);
   const controls = useMemo(()=>{
     const edits=new Map<string,string>(), recalled=new Set<string>(), pins=new Map<string,boolean>(), receipts=new Map<string,string>(); let typing=0;
     for(const row of chatMessages){const e=parseInteraction(row.content);if(e?.kind!=='control'||(!stableMessage(row)&&row.sendStatus!=='confirmed'))continue;
@@ -93,20 +96,20 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
     }return {edits,recalled,pins,receipts,typing};
   },[chatMessages,currentUserId,chatId]);
   const [clock,setClock]=useState(Date.now());useEffect(()=>{const t=setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(t);},[]);
-  const visibleMessages = useMemo(() => historyDisplayMessages(chatMessages).filter(m=>isUserMessage(m)&&!isHidden(m,messagePreferences)&&!isExpired(m.content,parseChatTime(m.createdAt),clock)).map(m=>({...m,content:controls.recalled.has(m.id)?'Tin nhắn đã được thu hồi':controls.edits.get(m.id)??m.content})), [chatMessages,messagePreferences,controls,clock]);
+  const visibleMessages = useMemo(() => historyDisplayMessages(chatMessages).sort(compareMessageDisplay).filter(m=>isUserMessage(m)&&!isHidden(m,messagePreferences)&&!isExpired(m.content,parseChatTime(m.createdAt),clock)).map(m=>({...m,content:controls.recalled.has(m.id)?'Tin nhắn đã được thu hồi':controls.edits.get(m.id)??m.content})), [chatMessages,messagePreferences,controls,clock]);
   const pinned=(m:ChatMessage)=>controls.pins.get(m.id)??isPinned(m,messagePreferences);
   const sendControl=async(action:ControlKind,targetId:string,text?:string)=>{if(!isPeopleChat||!isCurrentSession(workspaceSession))return;try{const confirmed=await peopleChatService.sendMessage(currentUserId,chatId,makeControl(action,targetId,text),chatMessages.map(m=>m.id));if(confirmed&&isCurrentSession(workspaceSession)){dispatch(addMessage(confirmed));return true;}}catch(e){setFeedback(e instanceof Error?e.message:'Không đồng bộ được thao tác.');}return false;};
   const receiptSent=useRef(new Set<string>());
   const retrying=useRef(new Set<string>());
   useEffect(()=>{if(!isPeopleChat||view!=='all'||searching||toolsOpen)return;
     let active=true;
-    const check=()=>{if(!active||document.visibilityState!=='visible'||!document.hasFocus()||!listRef.current)return;
+    const check=()=>{if(!active||!canSendBackgroundControls()||document.visibilityState!=='visible'||!document.hasFocus()||!listRef.current)return;
       const bounds=listRef.current.getBoundingClientRect();
       const target=visibleMessages.filter(m=>stableMessage(m)&&m.senderId.toLowerCase()!==currentUserId.toLowerCase()&&!receiptSent.current.has(m.id)).find(m=>{const el=document.getElementById(`lyra-message-${m.id}`);if(!el)return false;const r=el.getBoundingClientRect();return r.bottom>bounds.top&&r.top<bounds.bottom;});
       if(!target)return;receiptSent.current.add(target.id);void sendControl('seen',target.id).then(ok=>{if(!ok)receiptSent.current.delete(target.id);});};
     check();const timer=setInterval(check,1500);return()=>{active=false;clearInterval(timer);};
   },[visibleMessages,isPeopleChat,currentUserId,view,searching,toolsOpen]);
-  const retry=async(m:ChatMessage)=>{if(m.sendStatus!=='failed'||!isPeopleChat||retrying.current.has(m.id))return;retrying.current.add(m.id);try{const confirmed=await peopleChatService.sendMessage(currentUserId,chatId,m.content,chatMessages.map(x=>x.id));if(confirmed&&isCurrentSession(workspaceSession)){dispatch(removeMessage({chatId,id:m.id}));dispatch(addMessage(confirmed));}}catch(e){if(isCurrentSession(workspaceSession)&&e instanceof UnconfirmedSendError)dispatch(setMessageStatus({chatId,id:m.id,status:'unconfirmed'}));setFeedback(e instanceof Error?e.message:'Gửi lại thất bại.');}finally{retrying.current.delete(m.id);}};
+  const retry=async(m:ChatMessage)=>{if(m.sendStatus!=='failed'||!isPeopleChat||retrying.current.has(m.id))return;retrying.current.add(m.id);try{const confirmed=await peopleChatService.sendMessage(currentUserId,chatId,m.content,chatMessages.map(x=>x.id));if(confirmed&&isCurrentSession(workspaceSession)){dispatch(replaceMessage({id:m.id,message:{...confirmed,chatId}}));}}catch(e){if(isCurrentSession(workspaceSession)&&e instanceof UnconfirmedSendError)dispatch(setMessageStatus({chatId,id:m.id,status:'unconfirmed'}));setFeedback(e instanceof Error?e.message:'Gửi lại thất bại.');}finally{retrying.current.delete(m.id);}};
   const library = useMemo(() => collectLoadedMedia(visibleMessages), [visibleMessages]);
   const found = useMemo(() => filterMessages(visibleMessages,search,filters),[visibleMessages,search,filters]);
   const links=collectLoadedLinks(found);
@@ -141,6 +144,18 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
     return result;
   }, [chatMessages, pending]);
   const latestMessageId = visibleMessages.at(-1)?.id;
+  const captureReadingAnchor = (list:HTMLDivElement) => {
+    const top=list.getBoundingClientRect().top;
+    const node=Array.from(list.querySelectorAll<HTMLElement>('.message-row[data-display-id]')).find(row=>row.getBoundingClientRect().bottom>top);
+    return node?.dataset.displayId?{id:node.dataset.displayId,top:node.getBoundingClientRect().top-top}:null;
+  };
+  const restoreReadingAnchor = (list:HTMLDivElement,anchor:{id:string;top:number}|null) => {
+    if(!anchor)return;
+    const node=Array.from(list.querySelectorAll<HTMLElement>('.message-row[data-display-id]')).find(row=>row.dataset.displayId===anchor.id);
+    if(!node)return;
+    const delta=node.getBoundingClientRect().top-list.getBoundingClientRect().top-anchor.top;
+    if(Math.abs(delta)>1){list.scrollTop+=delta;expectedScrollTop.current=list.scrollTop;}
+  };
   const updatePending = (next: ReactionEvent[]) => { pendingRef.current = next; setPending(next); };
 
   const reactTo = (targetId: string, emoji: string) => {
@@ -180,12 +195,14 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
     const anchor = scrollAnchor.current;
     if (anchor) {
       if (history?.loading) return;
-      const node = document.getElementById(anchor.id);
-      if (node && list.contains(node)) {
-        const delta = node.getBoundingClientRect().top - anchor.top;
-        if (Math.abs(delta) > 1) list.scrollTop += delta;
-      }
+      restoreReadingAnchor(list,anchor);
       scrollAnchor.current = null;
+      readingAnchor.current = captureReadingAnchor(list);
+      return;
+    }
+    if (!nearBottomRef.current) {
+      restoreReadingAnchor(list,readingAnchor.current);
+      readingAnchor.current=captureReadingAnchor(list);
       return;
     }
     if (nearBottomRef.current && (firstPageLoaded || latestMessageId)) {
@@ -205,10 +222,11 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
     if (!list || !body || view !== 'all' || searching || typeof ResizeObserver === 'undefined') return;
     let frame = 0;
     const observer = new ResizeObserver(() => {
-      if (frame || !nearBottomRef.current || scrollAnchor.current) return;
+      if (frame || scrollAnchor.current) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        if (!nearBottomRef.current || scrollAnchor.current) return;
+        if (scrollAnchor.current) return;
+        if(!nearBottomRef.current){restoreReadingAnchor(list,readingAnchor.current);readingAnchor.current=captureReadingAnchor(list);return;}
         const bottom = Math.max(0, list.scrollHeight - list.clientHeight);
         if (Math.abs(list.scrollTop - bottom) > 1) {
           list.scrollTop = bottom;
@@ -229,14 +247,15 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
     }
     expectedScrollTop.current = null;
     nearBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 64;
+    readingAnchor.current=nearBottomRef.current?null:captureReadingAnchor(list);
+    if(scrollAnchor.current)scrollAnchor.current=readingAnchor.current;
   };
   const loadPage = (page: number, force=false) => {
     if (!isCurrentSession(workspaceSession)||history?.loading) return;
     const list=listRef.current;
     if(page>1&&list){
-      const top=list.getBoundingClientRect().top;
-      const node=Array.from(list.querySelectorAll<HTMLElement>('.message-row')).find(row=>row.getBoundingClientRect().bottom>top);
-      if(node){scrollAnchor.current={id:node.id,top:node.getBoundingClientRect().top};nearBottomRef.current=false;}
+      const anchor=captureReadingAnchor(list);
+      if(anchor){scrollAnchor.current=anchor;readingAnchor.current=anchor;nearBottomRef.current=false;}
     }
     void dispatch(isPeopleChat ? fetchPeopleChatHistory({username, chatId, page,force}) : fetchRoomChatHistory({username, chatId, page,force})).then(result=>{
       if(result.meta.requestStatus==='rejected' && 'condition' in result.meta && result.meta.condition)scrollAnchor.current=null;
@@ -295,6 +314,7 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
   const jumpTo = (id: string) => {
     nearBottomRef.current = false;
     scrollAnchor.current = null;
+    readingAnchor.current = null;
     setView('all'); setSearch(''); setFilters(emptyFilters());
     window.requestAnimationFrame(() => {
       const list = listRef.current;
@@ -331,18 +351,18 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
       {!firstPageLoaded && !history?.error && visibleMessages.length===0 && <p className="empty-messages">Đang tải lịch sử tin nhắn...</p>}
       {view==='links' ? <div className="lyra-workspace-gallery">{links.length?links.map((link,i)=><article className="lyra-workspace-media-card" key={`${link.messageId}-${i}`}><strong style={{overflowWrap:'anywhere'}}>{link.url}</strong><small>{link.sender}</small><a href={link.url} target="_blank" rel="noopener noreferrer">Mở liên kết</a><button onClick={()=>jumpTo(link.messageId)}>Xem tin gốc</button></article>):<p>Chưa có liên kết phù hợp trong lịch sử đã tải.</p>}</div> : view === 'media' && (firstPageLoaded || visibleMessages.length>0) ? <div className="lyra-workspace-gallery">
         {mediaItems.length===0 ? <p className="empty-messages">Không có tệp tương ứng trong lịch sử đã tải.</p> : mediaItems.map(media => {
-          const url=resolveLocalMediaUrl(media.url, window.location.origin, false);
+          const url=resolveLocalMediaUrl(media.url, window.location.origin, Boolean(import.meta.env.DEV && import.meta.env.VITE_LYRA_LOCAL_MEDIA === '1'));
           return <article className="lyra-workspace-media-card" key={`${media.messageId}-${media.index}`}>
           <MediaAttachment media={media} thumbnail onOpen={()=>setPreviewMedia(media)}/>
           <strong title={media.name}>{media.name}</strong><small>Gửi bởi {media.sender}</small>
-          <div><button type="button" onClick={()=>jumpTo(media.messageId)}>Xem tin</button><a href={url} rel="noopener noreferrer" target="_blank" referrerPolicy="no-referrer">Mở tệp</a><a href={url} download={media.name} target="_blank" rel="noopener noreferrer">Tải xuống</a></div>
+          <div><button type="button" onClick={()=>jumpTo(media.messageId)}>Xem tin</button>{!parsePeerUrl(url)&&<>{!isInlineUrl(url)&&<a href={url} rel="noopener noreferrer" target="_blank" referrerPolicy="no-referrer">Mở tệp</a>}<a href={url} download={media.name} rel="noopener noreferrer">Tải xuống</a></>}</div>
         </article>;})}
       </div> : <>
         {shownMessages.length===0 && firstPageLoaded && !history?.loading && !history?.error && <p className="empty-messages">{searching?'Không tìm thấy tin nhắn phù hợp.':view==='saved'?'Chưa có tin nhắn đã lưu trong phần lịch sử đang tải.':view==='pinned'?'Chưa có tin ghim trong lịch sử đã tải.':'Không có tin nhắn hiển thị.'}</p>}
         {shownMessages.map((message,index) => {
           const dayLabel=(value:string)=>{const stamp=parseChatTime(value);return Number.isFinite(stamp)?new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',day:'numeric',month:'long',year:'numeric'}).format(stamp):'';};
           const day=dayLabel(message.createdAt);
-          return <Fragment key={`${message.chatId}-${message.id}`}>
+          return <Fragment key={`${message.chatId}-${messageDisplayId(message)}`}>
           {day && (index===0 || day!==dayLabel(shownMessages[index-1].createdAt)) && <div className="lyra-day-divider"><span>{day===dayLabel(new Date().toISOString())?'Hôm nay, ':''}{day}</span></div>}
           <MessageItem
           message={message} currentUserId={currentUserId}

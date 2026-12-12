@@ -112,11 +112,13 @@ const messagesSlice = createSlice({
       );
       if (confirmedIndex >= 0 && confirmedIndex !== optimisticIndex) {
         state.messages[confirmedIndex].sendStatus = action.payload.message.sendStatus;
+        state.messages[confirmedIndex].orderAt = state.messages[optimisticIndex].orderAt ?? state.messages[optimisticIndex].createdAt;
+        state.messages[confirmedIndex].displayId = state.messages[optimisticIndex].displayId ?? action.payload.id;
         state.messages.splice(optimisticIndex, 1);
         return;
       }
       const knownServerIds=state.messages[optimisticIndex].knownServerIds;
-      state.messages[optimisticIndex] = {...action.payload.message,...(action.payload.message.id.startsWith('ack:')?{knownServerIds}:{})};
+      state.messages[optimisticIndex] = {...action.payload.message, orderAt:state.messages[optimisticIndex].orderAt ?? state.messages[optimisticIndex].createdAt, displayId:state.messages[optimisticIndex].displayId ?? action.payload.id,...(action.payload.message.id.startsWith('ack:')?{knownServerIds}:{})};
       const current=state.messages.filter(m=>m.chatId===chatId);
       state.messages=state.messages.filter(m=>m.chatId!==chatId);
       state.messages.push(...mergeChatHistory(current,[]));

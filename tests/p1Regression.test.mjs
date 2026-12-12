@@ -30,7 +30,7 @@ const history=(data,event='GET_PEOPLE_CHAT_MES')=>({event,status:'success',data}
 const ack=data=>({event:'SEND_CHAT',status:'success',data});
 const msg=(id,extra={})=>({id,chatId:'bob',senderId:'bob',recipientId:'alice',content:'hello',createdAt:'2026-11-28T17:00:00.000Z',type:0,...extra});
 test('P1.01: personal live and group live reconcile to one authoritative ID',()=>{
- for(const type of [0,1]){const extra={type,chatId:type?'room:Team':'bob',recipientId:type?'Team':'alice'};const live=msg('live:1',extra);const saved=msg('10',extra);assert.deepEqual(mergeChatHistory([live],[saved]),[{...saved,reconciledLiveId:live.id}]);}
+ for(const type of [0,1]){const extra={type,chatId:type?'room:Team':'bob',recipientId:type?'Team':'alice'};const live=msg('live:1',extra);const saved=msg('10',extra);assert.deepEqual(mergeChatHistory([live],[saved]),[{...saved,reconciledLiveId:live.id,orderAt:live.createdAt}]);}
 });
 test('P1.01: two equal realtime messages matched one-to-one to two distinct server IDs',()=>{
  const merged=mergeChatHistory([msg('live:1'),msg('live:2')],[msg('1'),msg('2')]);assert.deepEqual(merged.map(m=>m.id),['1','2']);

@@ -1,9 +1,11 @@
-import { websocketService } from './websocket';
-import { parseServerChatMessage, sameChatUser } from './serverMessage';
+import { websocketService } from './websocket.ts';
+import { sendPersonalCallSignal } from './peopleChatService.ts';
+import { parseServerChatMessage, sameChatUser } from './serverMessage.ts';
 export const CALL_PREFIX='LYRA_CALL_V1:';
 export function isCallPacket(text:string){return text.startsWith(CALL_PREFIX);}
 export function sendCallPacket(to:string, data:Record<string,unknown>){
-  websocketService.send('SEND_CHAT',{type:'people',to,mes:CALL_PREFIX+JSON.stringify({...data,at:Date.now()})});
+  const at=Date.now();
+  return sendPersonalCallSignal(to,CALL_PREFIX+JSON.stringify({...data,at}),at+30_000);
 }
 export function subscribeCallPackets(user:string, callback:(data:Record<string,unknown>)=>void){
  return websocketService.on('SEND_CHAT',frame=>{

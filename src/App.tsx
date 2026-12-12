@@ -1,3 +1,4 @@
+import {startHybridMediaResponder} from './services/hybridMediaTransport.ts';
 import {ArchivePage} from "./components/ArchivePage";
 import {NotificationPage} from "./components/NotificationPage";
 import { readPreferences as readUserPreferences, savePreferences as saveUserPreferences } from "./services/userPreferences";
@@ -6,7 +7,7 @@ import GroupCallOverlay from "./components/GroupCallOverlay";
 import CallOverlay from './components/CallOverlay';
 import {isCallPacket} from './services/callTransport';
 import {requestCall} from './services/callEvents';
-import { peopleChatService } from "./services/peopleChatService";
+import { peopleChatService, canSendBackgroundControls } from "./services/peopleChatService";
 import { makeControl } from "./services/messageInteractions";
 import { FavoriteDirectory } from "./components/FavoriteDirectory";
 import { FolderDirectory } from "./components/FolderDirectory";
@@ -14,7 +15,7 @@ import { groupOwnership } from "./services/groupManagement";
 import { CallDirectory } from "./components/CallDirectory";
 import { currentSessionSignal, isCurrentSession, assertCurrentSession } from './services/sessionScope.ts';
 import { parseChatTime, formatChatTime } from "./utils/chatTime";
-import {useCallback, useEffect, useMemo, useState, useRef, type FormEvent} from "react";
+import {useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef, type FormEvent} from "react";
 import {useDispatch, useSelector, useStore} from "react-redux";
 import { Navigate, Route, Routes, useNavigate, useLocation } from "react-router-dom";
 import { ChatList } from "./components/ChatList";
@@ -53,7 +54,8 @@ import {userService} from "./services/userService.ts";
 import { parseChatBackup, MAX_CHAT_BACKUP_BYTES } from "./services/chatBackup.ts";
 import { readPreferences, savePreferences, isHidden, type MessagePreferences } from "./services/p4MessageTools.ts";
 import { isUserMessage } from "./services/messageWorkspace.ts";
-import { addNotice, messageNotice, notices, unlockNoticeSound } from "./services/notificationCenter.ts";
+import { visibleConversationId, conversationIsFocused } from './services/chatReadVisibility.ts';
+import { addNotice, messageNotice, notices, unlockNoticeSound, markConversationNoticesRead } from "./services/notificationCenter.ts";
 import { PRESENCE_REFRESH_MS } from "./services/chatRefreshPolicy.ts";
 import { logoutCurrentSession } from "./services/logoutService.ts";
 import { setContactOnline, clearOnlineStatuses, expireOnlineStatuses, recordContactIncoming } from "./features/contacts/contactsSlice";
@@ -91,6 +93,7 @@ function mapContactToChat(contact: ContactEntry, kind: "people" | "group"): Chat
 function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const dispatch = useDispatch<AppDispatch>();
     const [session] = useState(currentSessionSignal);
+    useEffect(()=>startHybridMediaResponder(currentUserId,session),[currentUserId,session]);
     const navigate = useNavigate();
     const store = useStore<RootState>();
 
@@ -153,7 +156,8 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const contactsRefresh = useRef<Promise<UserListItem[]|null>|null>(null);
     const lastActivitySnapshot = useRef<Map<string,string>|null>(null);
     const selectedForSync = useRef<Chat|null>(null);
-    useEffect(()=>{selectedForSync.current=selectedChat;},[selectedChat]);
+    const visibleForRead = useRef<string|null>(null);
+    useLayoutEffect(()=>{selectedForSync.current=selectedChat;},[selectedChat]);
     const [presenceError, setPresenceError] = useState<string | null>(null);
     const [presenceChecking, setPresenceChecking] = useState(false);
     const [unreadLedger, setUnreadLedger] = useState(() => readUnreadLedger(currentUserId));
@@ -165,6 +169,8 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     };
     const [activeSection, setActiveSection] = useState("Tin nhắn");
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const visibleChatId = visibleConversationId(activeSection, selectedChat?.id ?? null, notificationsOpen, settingsOpen, composeOpen || apiLogOpen);
+    useLayoutEffect(()=>{visibleForRead.current=visibleChatId;},[visibleChatId]);
     const [searchingUser, setSearchingUser] = useState(false);
     const [theme, setTheme] = useState<"light" | "dark">(() => localStorage.getItem("lyra-theme") === "dark" ? "dark" : "light");
     const [preferences,setPreferences]=useState(()=>readUserPreferences(currentUserId));
@@ -205,17 +211,18 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     // Nếu chờ tất cả bạn bè, unread có thể không khởi tạo vì chỉ chat đang mở được tải lịch sử.
     const baselineReady = contactsInitialized && loadedChatIds.length > 0;
     useEffect(() => {
-        const visible = document.visibilityState === 'visible' && document.hasFocus();
+        const visible = conversationIsFocused(document.visibilityState, document.hasFocus());
         // The ledger is persistent event history, not derived display state. Reconcile
         // committed Redux snapshots and browser visibility after each relevant update.
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize the persistent unread ledger with external history.
         setUnreadLedger(previous => reconcileUnreadMessages(previous, messages, currentUserId,
-            loadedChatIds, baselineReady, selectedChat?.id ?? null, visible));
-    }, [messages, currentUserId, loadedChatIds, baselineReady, selectedChat?.id]);
+            loadedChatIds, baselineReady, visibleChatId, visible));
+    }, [messages, currentUserId, loadedChatIds, baselineReady, visibleChatId]);
     useEffect(() => {
         const markVisibleConversation = () => {
-            if (document.visibilityState === 'visible' && document.hasFocus() && selectedChat) {
-                setUnreadLedger(previous => markChatRead(previous, selectedChat.id));
+            if (conversationIsFocused(document.visibilityState, document.hasFocus()) && visibleChatId) {
+                setUnreadLedger(previous => markChatRead(previous, visibleChatId));
+                markConversationNoticesRead(currentUserId,visibleChatId);
             }
         };
         // Also mark the chat as read when it is opened directly (search/join/restore),
@@ -227,7 +234,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             window.removeEventListener('focus', markVisibleConversation);
             document.removeEventListener('visibilitychange', markVisibleConversation);
         };
-    }, [selectedChat]);
+    }, [visibleChatId,currentUserId]);
 
     const publishRoomMessage = useCallback((data: ReturnType<typeof parseServerChatMessage>, group:ContactEntry, receivedAt=Date.now()) => {
         if (!data || !isCurrentSession(session)) return;
@@ -237,10 +244,13 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if (store.getState().messages.messages.some(m=>m.chatId===message.chatId&&m.id===message.id))return;
         const before=store.getState().messages.messages;
         dispatch(addMessage(message));
-        const notice=messageNotice(currentUserId,message,before,true);if(notice)addNotice(currentUserId,notice,!!customRef.current[message.chatId]?.muted);
-        if(!isUserMessage(message)||store.getState().messages.messages.some(row=>row.chatId===message.chatId&&row.reconciledLiveId===message.id&&before.some(old=>old.chatId===row.chatId&&old.id===row.id)))return;
+        if(store.getState().messages.messages.some(row=>row.chatId===message.chatId&&row.reconciledLiveId===message.id&&before.some(old=>old.chatId===row.chatId&&old.id===row.id)))return;
+        const notice=messageNotice(currentUserId,message,before,true);
+        const visible=visibleForRead.current?.toLowerCase()===message.chatId.toLowerCase()&&conversationIsFocused(document.visibilityState,document.hasFocus());
+        if(notice&&(!visible||notice.kind==='reaction'))addNotice(currentUserId,notice,!!customRef.current[message.chatId]?.muted);
+        if(!isUserMessage(message))return;
         setUnreadLedger(previous => recordIncomingMessage(previous, message, currentUserId,
-            selectedForSync.current?.id ?? null, document.visibilityState === 'visible' && document.hasFocus()));
+            visibleForRead.current, conversationIsFocused(document.visibilityState, document.hasFocus())));
 
     },[currentUserId,dispatch,session,store]);
 
@@ -268,13 +278,17 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             createdAt:data.createAt??new Date().toISOString(),orderAt:new Date().toISOString(),type:0,
         };
         if(store.getState().messages.messages.some(m=>m.chatId===chatId&&m.id===incomingMessage.id))return;
-        const notice=messageNotice(currentUserId,incomingMessage,store.getState().messages.messages,false);if(notice)addNotice(currentUserId,notice,!!customRef.current[chatId]?.muted);
+        const before=store.getState().messages.messages;
         dispatch(addMessage(incomingMessage));
         dispatch(recordContactIncoming({id:chatId,at:Date.now()}));
-        if(!isUserMessage(incomingMessage)||store.getState().messages.messages.some(row=>row.chatId===chatId&&row.reconciledLiveId===incomingMessage.id))return;
-        if(data.id!==undefined)void peopleChatService.sendMessage(currentUserId,chatId,makeControl("delivered",String(data.id)),store.getState().messages.messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});
+        if(store.getState().messages.messages.some(row=>row.chatId===chatId&&row.reconciledLiveId===incomingMessage.id))return;
+        const notice=messageNotice(currentUserId,incomingMessage,before,false);
+        const visible=visibleForRead.current?.toLowerCase()===chatId.toLowerCase()&&conversationIsFocused(document.visibilityState,document.hasFocus());
+        if(notice&&(!visible||notice.kind==='reaction'))addNotice(currentUserId,notice,!!customRef.current[chatId]?.muted);
+        if(!isUserMessage(incomingMessage))return;
+        if(data.id!==undefined && canSendBackgroundControls())void peopleChatService.sendMessage(currentUserId,chatId,makeControl("delivered",String(data.id)),store.getState().messages.messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});
         setUnreadLedger(previous=>recordIncomingMessage(previous,incomingMessage,currentUserId,
-            selectedForSync.current?.id??null,document.visibilityState==='visible'&&document.hasFocus()));
+            visibleForRead.current,conversationIsFocused(document.visibilityState, document.hasFocus())));
 
     }),[currentUserId,dispatch,publishRoomMessage,roomBuffer,store,session]);
 
@@ -483,9 +497,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         setPresenceError(null);
         setSelectedChat(chat);
         setNotificationsOpen(false);
-        if (document.visibilityState === 'visible' && document.hasFocus()) {
-            setUnreadLedger(previous => markChatRead(previous, chat.id));
-        }
+        setSettingsOpen(false);
         if (!keepFavorite && activeSection !== 'Tin nhắn' && !(activeSection === 'Nhóm' && chat.kind === 'group')) setActiveSection('Tin nhắn');
     };
     const currentChat = useMemo(() => {
@@ -537,7 +549,8 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const openGroup = (group: ContactEntry) => {
         const chat = mapContactToChat(group, 'group');
         setSelectedChat(chat);
-        setUnreadLedger(previous => markChatRead(previous, chat.id));
+        setNotificationsOpen(false);
+        setSettingsOpen(false);
         setQuery('');
         setActiveSection('Nhóm');
     };
@@ -657,7 +670,8 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
 
             // Mở cuộc trò chuyện và xóa badge ngay, kể cả khi chọn từ tìm kiếm.
             setSelectedChat(chat);
-            setUnreadLedger(previous => markChatRead(previous, chat.id));
+            setNotificationsOpen(false);
+            setSettingsOpen(false);
             setActiveSection("Tin nhắn");
             setQuery("");
 

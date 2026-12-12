@@ -1,3 +1,4 @@
+import {parsePeerUrl} from './hybridMediaProtocol.ts';
 /** Giai đoạn 2: các tiện ích hiển thị trong LyraChat, không yêu cầu event API mới. */
 import type { ChatMessage } from '../types/chat.ts';
 import { parseInteraction, visibleMessageContent } from './messageInteractions.ts';
@@ -55,7 +56,7 @@ export function forwardContent(message: ChatMessage): string | null {
   if (!original) return null;
   const media = parseMediaCollection(original);
   // Scoped storage links cannot be forwarded to another conversation without a new permission grant.
-  if (media) return media.items.some(item => item.url && new URL(item.url).pathname.startsWith('/api/media/')) ? null : original.length <= 9500 ? original : null;
+  if (media) return media.items.some(item => item.url && (parsePeerUrl(item.url)||new URL(item.url).pathname.startsWith('/api/media/'))) ? null : original.length <= 9500 ? original : null;
   if (original.startsWith('[[LYRA_MEDIA_V1]]') || original.startsWith('LYRA_INTERACT_V1:')) return null;
   const value = `↪ Chuyển tiếp:\n${original}`;
   return value.length <= 9500 ? value : null;
@@ -66,7 +67,7 @@ export function copySelectedMessages(messages: ChatMessage[], currentUserId: str
     const sender = message.senderId.toLowerCase() === currentUserId.toLowerCase()
       ? 'Bạn' : message.senderName ?? message.senderId;
     const content = parseMediaCollection(humanText(message));
-    const description = content ? content.items.map(item => `[${item.kind.toUpperCase()}: ${item.name ?? item.sticker ?? 'Tệp đính kèm'}]${item.url && !new URL(item.url).pathname.startsWith('/api/media/') ? ` ${item.url}` : ''}`).join(' · ') + (content.caption ? ` — ${content.caption}` : '') : humanText(message);
+    const description = content ? content.items.map(item => `[${item.kind.toUpperCase()}: ${item.name ?? item.sticker ?? 'Tệp đính kèm'}]${item.url && /^https?:\/\//i.test(item.url) && !new URL(item.url).pathname.startsWith('/api/media/') ? ` ${item.url}` : ''}`).join(' · ') + (content.caption ? ` — ${content.caption}` : '') : humanText(message);
     return `[${message.createdAt}] ${sender}: ${description}`;
   }).join('\n');
 }

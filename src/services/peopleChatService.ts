@@ -26,6 +26,12 @@ type ApiSentPeopleMessage = {
 };
 
 
+const ackCapableSockets = new WeakSet<WebSocket>();
+/** Background receipts must not occupy the shared mutation queue on recipient-only servers. */
+export function canSendBackgroundControls(): boolean {
+  const socket = websocketService.getSocket();
+  return !!socket && websocketService.isAuthenticated() && ackCapableSockets.has(socket);
+}
 const acknowledgedIds = new WeakMap<WebSocket, Set<string>>();
 const RESPONSE_TIMEOUT_MS = 10_000;
 // Excel #14 describes forwarding to the recipient, not a sender ACK.
@@ -87,6 +93,7 @@ function requestSendMessage(sender: string, recipient: string, content: string, 
     let unsubscribeStatus = () => {};
     let settled = false;
     const timeout = setTimeout(() => {
+      if (socket) ackCapableSockets.delete(socket);
       quarantineResponse(socket,'send');
       websocketService.diagnostic('SEND_CHAT', 'ack-timeout');
       cleanup();
@@ -130,6 +137,7 @@ function requestSendMessage(sender: string, recipient: string, content: string, 
         if (knownIds.has(id) || seen.has(id)) { websocketService.diagnostic('SEND_CHAT', 'ack-replay'); return; }
         seen.add(id); acknowledgedIds.set(socket, seen);
       }
+      if (socket) ackCapableSockets.add(socket);
       websocketService.diagnostic('SEND_CHAT', 'ack-matched');
       cleanup();
       resolve({...message,data});
@@ -149,6 +157,38 @@ function requestSendMessage(sender: string, recipient: string, content: string, 
       cleanup();
       reject(new Error("Mất kết nối. Tin nhắn chưa được gửi."));
     }
+  });
+}
+
+/** Call signaling shares the same uncorrelated SEND_CHAT channel. No automatic retry.
+ * Preserve raw signaling JSON (not the text codec) and expire queued packets. */
+export function sendPersonalCallSignal(recipient: string, content: string, expiresAt: number): Promise<void> {
+  const session = currentSessionSignal();
+  return enqueueChatSend(async queuedSession => {
+    assertCurrentSession(session);
+    if (Date.now() >= expiresAt) throw new Error('Tín hiệu cuộc gọi đã hết hạn.');
+    // Recipient-only servers do not send an ACK to the sender. Do not delay
+    // every ICE packet by an ACK timeout. Quarantine the socket's SEND_CHAT
+    // response channel after an untracked signal, so the next user mutation
+    // re-authenticates before listening for any ACK (including generic errors).
+    await ensureLoginConnection(queuedSession);
+    assertCurrentSession(session);
+    if (Date.now() >= expiresAt) throw new Error('Tín hiệu cuộc gọi đã hết hạn.');
+    const sender = getAuthenticatedUsername();
+    if (!sender) throw new Error('Cần đăng nhập để gọi.');
+    if (canSendBackgroundControls()) {
+      await ensureCorrelatedConnection(queuedSession,'send');
+      assertCurrentSession(session);
+      if (Date.now() >= expiresAt) throw new Error('Tín hiệu cuộc gọi đã hết hạn.');
+      if (canSendBackgroundControls()) {
+        await requestSendMessage(sender, recipient, content, session, new Set());
+        return;
+      }
+    }
+    const socket=websocketService.getSocket();
+    websocketService.send('SEND_CHAT',{type:'people',to:recipient,mes:content});
+    if(socket)ackCapableSockets.delete(socket);
+    quarantineResponse(socket,'send');
   });
 }
 

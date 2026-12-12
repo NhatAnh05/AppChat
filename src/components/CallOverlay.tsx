@@ -42,7 +42,7 @@ export default function CallOverlay({username}:{username:string}) {
   const mounted=useRef(true);
 
   const update=(next:State)=>{current.current=next;setState(next);};
-  const signal=(data:Record<string,unknown>)=>{const to=typeof data.to==='string'?data.to:current.current.peer; if(to&&websocketService.isAuthenticated())try{sendCallPacket(to,data);}catch{/* connection status handles disconnect */}};
+  const signal=(data:Record<string,unknown>)=>{const to=typeof data.to==='string'?data.to:current.current.peer; if(to&&websocketService.isAuthenticated())void sendCallPacket(to,data).catch(()=>{ /* ACK may be absent; call timeout handles delivery uncertainty. */ });};
   const stopMedia=()=>{
     releaseCall("personal");
     const old=pc.current; pc.current=null;old?.close(); screen.current?.getTracks().forEach(t=>t.stop());screen.current=null;setSharing(false);setSeconds(0);started.current=0;

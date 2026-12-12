@@ -1,11 +1,13 @@
+import {isInlineUrl,parsePeerUrl} from './hybridMediaProtocol.ts';
 export type LyraMediaKind = "image" | "video" | "file" | "gif" | "audio";
 export type LyraMedia = { kind: LyraMediaKind; url: string; name: string; size?: number };
 export const MEDIA_PREFIX = "[[LYRA_MEDIA_V1]]";
 
 export function isSafeMediaUrl(value: string): boolean {
+  if(isInlineUrl(value)||parsePeerUrl(value))return true;
   try {
     const url = new URL(value);
-    return (url.protocol === "https:" || (import.meta.env?.DEV && url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) && Boolean(url.hostname) && !url.username && !url.password;
+    return (url.protocol === "https:" || (Boolean(import.meta.env?.DEV) && url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) && Boolean(url.hostname) && !url.username && !url.password;
   } catch { return false; }
 }
 
@@ -15,12 +17,13 @@ export function resolveLocalMediaUrl(value: string, currentOrigin: string, local
   try {
     const source = new URL(value), target = new URL(currentOrigin);
     const loopback = (url: URL) => url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname) && !url.username && !url.password;
-    if (!loopback(source) || !loopback(target) || !/^\/api\/media\/local\/files\/[A-Za-z0-9_-]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/.test(source.pathname) || !/^[a-f0-9]{64}$/i.test(source.searchParams.get('cap') ?? '')) return value;
+    if (!loopback(source) || !loopback(target) || source.port !== target.port || !/^\/api\/media\/local\/files\/[A-Za-z0-9_-]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/.test(source.pathname) || !/^[a-f0-9]{64}$/i.test(source.searchParams.get('cap') ?? '')) return value;
     return new URL(source.pathname + source.search, target.origin).href;
   } catch { return value; }
 }
 
 export function inferLegacyMediaKind(kind: LyraMediaKind, url: string, name: string): LyraMediaKind {
+  if(isInlineUrl(url)||parsePeerUrl(url))return kind;
   const extension = (text: string) => text.split('.').at(-1)?.toLowerCase() ?? '';
   const pathExt = extension(new URL(url).pathname);
   const nameExt = extension(name);
@@ -45,7 +48,7 @@ export function encodeMediaMessage(media: LyraMedia): string {
 export function parseMediaMessage(content: string): LyraMedia | null {
   if (!content.startsWith(MEDIA_PREFIX)) {
     // Tương thích với tin URL-only từ các phiên bản trước.
-    if (!isSafeMediaUrl(content.trim())) return null;
+    if (isInlineUrl(content.trim()) || parsePeerUrl(content.trim()) || !isSafeMediaUrl(content.trim())) return null;
     try {
       const url = new URL(content.trim());
       const rawName = decodeURIComponent(url.pathname.split("/").pop() || "Tệp đính kèm");

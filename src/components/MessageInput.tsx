@@ -1,3 +1,4 @@
+import { verifiedMediaRoomMembers } from '../services/groupMediaRoster.ts';
 import { groupPoll, groupAnnouncement } from '../services/groupContent.ts';
 import MediaDraft, {type DraftFile} from './MediaDraft';
 import CameraCapture from './CameraCapture';
@@ -8,7 +9,7 @@ import { currentSessionSignal, assertCurrentSession, isCurrentSession } from '..
 import { type FormEvent, useState, useEffect, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { addMessage, setMessageStatus, replaceMessage, fetchPeopleChatHistory, fetchRoomChatHistory } from "../features/messages/messagesSlice";
-import { peopleChatService, UnconfirmedSendError } from "../services/peopleChatService";
+import { peopleChatService, UnconfirmedSendError, canSendBackgroundControls } from "../services/peopleChatService";
 import { sendRoomMessage } from "../services/roomChatService.ts";
 import { roomNameFromChatId } from "../services/roomChatProtocol.ts";
 import { MAX_MEDIA_ATTACHMENTS, makeMediaMessage } from "../services/mediaMessages.ts";
@@ -34,6 +35,7 @@ type MessageInputProps = {
 export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, onMessageSent, isGroup = false, replyTo, mentionRequest, onCancelReply }: MessageInputProps) {
   const [workspaceSession] = useState(currentSessionSignal);
   const voice = useVoiceRecorder(workspaceSession);
+  const roomGrant = useRef<{draft:DraftFile[];at:number;promise:Promise<string[]>}|null>(null);
   const [content, setContent] = useState(() => readDraft(currentUserId, chatId));
   // Tự động lưu bản nháp theo tài khoản/hội thoại ngay khi nội dung thay đổi.
   useEffect(() => saveDraft(currentUserId, chatId, content), [currentUserId, chatId, content]);
@@ -158,7 +160,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
   };
 
   const lastTyping=useRef(0);
-  const notifyTyping=()=>{if(isGroup||!isCurrentSession(workspaceSession)||document.visibilityState!=='visible'||sendBusyRef.current||Date.now()-lastTyping.current<4000)return;lastTyping.current=Date.now();void peopleChatService.sendMessage(currentUserId,chatId,makeControl('typing',''),messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});};
+  const notifyTyping=()=>{if(!canSendBackgroundControls()||isGroup||!isCurrentSession(workspaceSession)||document.visibilityState!=='visible'||sendBusyRef.current||Date.now()-lastTyping.current<4000)return;lastTyping.current=Date.now();void peopleChatService.sendMessage(currentUserId,chatId,makeControl('typing',''),messages.filter(m=>m.chatId===chatId).map(m=>m.id)).catch(()=>{});};
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (mediaDraft || cameraOpen || sendBusyRef.current || voice.phase!=="idle" || voice.file) return;
@@ -186,6 +188,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
     if (!files.length || mediaDraft || sendBusyRef.current || !isCurrentSession(workspaceSession)) return;
     if (files.length > MAX_MEDIA_ATTACHMENTS) {setInputError(`Chọn tối đa ${MAX_MEDIA_ATTACHMENTS} tệp mỗi lần.`);return;}
     if (files.some(file=>!file.size||file.size>25*1024*1024)) {setInputError('Mỗi tệp phải lớn hơn 0 và không vượt 25 MiB.');return;}
+    if(files.reduce((total,file)=>total+file.size,0)>100*1024*1024){setInputError('Tổng dung lượng album không vượt 100 MiB để tránh mất tệp khỏi cache.');return;}
     try { files.forEach(file=>validateMediaFile(file,kind)); } catch(error) { setInputError(error instanceof Error?error.message:String(error)); return; }
     setInputError('');setMediaDraft(files.map(file=>({file,kind}))); 
   };
@@ -209,6 +212,13 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
     void handleMediaFiles(files);
   };
 
+  const getRoomMembers=()=>{
+    const now=Date.now();
+    if(roomGrant.current&&roomGrant.current.draft===mediaDraft&&now-roomGrant.current.at<15000)return roomGrant.current.promise;
+    const promise=verifiedMediaRoomMembers(roomNameFromChatId(chatId),currentUserId,workspaceSession);
+    if(mediaDraft){roomGrant.current={draft:mediaDraft,at:now,promise};void promise.catch(()=>{if(roomGrant.current?.promise===promise)roomGrant.current=null;});}
+    return promise;
+  };
   const sendAlbum=async(value:string)=>{
     assertCurrentSession(workspaceSession);
     const encoded=replyTo?makeReply(value,replyTo):value;
@@ -222,7 +232,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
   return (
       <form className={`message-input-container ${replyTo || visibleError ? "has-reply" : ""}`} onSubmit={handleSubmit}
         onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={dropMedia}>
-        {mediaDraft&&<MediaDraft files={mediaDraft} session={workspaceSession} upload={(file,kind,signal,onProgress)=>uploadMedia(file,kind,currentUserId,isGroup?roomNameFromChatId(chatId):chatId,isGroup,workspaceSession,{signal,onProgress})} onSend={sendAlbum} onClose={()=>setMediaDraft(null)}/>}
+        {mediaDraft&&<MediaDraft files={mediaDraft} session={workspaceSession} upload={(file,kind,signal,onProgress)=>uploadMedia(file,kind,currentUserId,isGroup?roomNameFromChatId(chatId):chatId,isGroup,workspaceSession,{signal,onProgress,inlineLimit:Math.floor(4096/mediaDraft.length),roomMembers:isGroup?getRoomMembers:undefined})} onSend={sendAlbum} onClose={()=>setMediaDraft(null)}/>}
         {cameraOpen&&<CameraCapture session={workspaceSession} onClose={()=>setCameraOpen(false)} onCapture={(file,kind)=>{setCameraOpen(false);void handleMediaFiles([file],kind);}}/>}
         {visibleError && <div className={`lyra-composer-error${groupUncertain?' lyra-composer-uncertain':''}`} role={groupUncertain?'status':'alert'}>
           <span>{groupUncertain?'Chưa có xác nhận từ máy chủ. Không gửi lại ngay để tránh trùng tin.':visibleError}</span>
@@ -319,7 +329,7 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
           <i className="bi bi-mic" aria-hidden="true" />
         </button>
         <button className="send-button" type="submit" disabled={Boolean(mediaDraft)||cameraOpen|| uploading || sending || voice.phase!=="idle" || Boolean(voice.file)}>
-          {uploading ? "Đang tải..." : sending ? "Đang gửi..." : content.trim()?<><i className="bi bi-send" aria-hidden="true"/> Gửi</>:<span aria-label="Gửi emoji mặc định">{quickEmoji}</span>}
+          {uploading ? "Tệp đính kèm" : sending ? "Đang gửi..." : content.trim()?<><i className="bi bi-send" aria-hidden="true"/> Gửi</>:<span aria-label="Gửi emoji mặc định">{quickEmoji}</span>}
         </button>
       </form>
   );

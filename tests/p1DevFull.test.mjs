@@ -21,3 +21,10 @@ test('P1.13/P1.14: occupied media port exits cleanly and never launches Vite or 
 test('P1.15/P1.16: child failure cleans media listener and direct Node launch avoids shell warning',async()=>{
  const root=await fixture();const reservation=await bind();const port=reservation.address().port;await new Promise(r=>reservation.close(r));const {p,log}=run(root,port);try{const [code]=await once(p,'close');assert.equal(code,7);assert.ok((await readFile(path.join(root,'vite-started.txt'),'utf8')).trim());assert.doesNotMatch(log(),/DEP0190/);const check=createServer();check.listen(port,'127.0.0.1');await once(check,'listening');await new Promise(r=>check.close(r));}finally{if(p.exitCode===null)p.kill();await delay(30);await rm(root,{recursive:true,force:true});}
 });
+
+test('Hotfix 4: explicit dev:media launches guarded loopback media and Vite with matching mode',async()=>{
+ const root=await fixture();const reservation=await bind();const port=reservation.address().port;await new Promise(r=>reservation.close(r));
+ await writeFile(path.join(root,'node_modules','vite','bin','vite.js'),`import {writeFileSync} from 'node:fs'; const e=process.env; const denied=await fetch('http://127.0.0.1:'+e.MEDIA_PORT+'/api/media/local/health'); const ok=await fetch('http://127.0.0.1:'+e.MEDIA_PORT+'/api/media/local/health',{headers:{'X-Lyra-Local-Gateway':e.LYRA_LOCAL_MEDIA_KEY}}); writeFileSync('vite-started.txt',JSON.stringify({mode:e.VITE_LYRA_LOCAL_MEDIA,valid:/^[a-f0-9]{64}$/.test(e.LYRA_LOCAL_MEDIA_KEY),denied:denied.status,ok:ok.status,host:e.MEDIA_HOST}));process.exit(0);`);
+ const p=spawn(process.execPath,['scripts/dev-full.mjs','--local-media'],{cwd:root,env:{...process.env,MEDIA_PORT:String(port),MEDIA_HOST:'0.0.0.0',MEDIA_GATEWAY_SECRET:''},stdio:['ignore','pipe','pipe']});
+ try{const [code]=await once(p,'close');assert.equal(code,0);assert.deepEqual(JSON.parse(await readFile(path.join(root,'vite-started.txt'),'utf8')),{mode:'1',valid:true,denied:403,ok:200,host:'127.0.0.1'});}finally{if(p.exitCode===null)p.kill();await rm(root,{recursive:true,force:true});}
+});

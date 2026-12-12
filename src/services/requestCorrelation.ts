@@ -15,7 +15,7 @@ export async function ensureCorrelatedConnection(session: AbortSignal, channel: 
   assertCurrentSession(session);
   const socket = websocketService.getSocket();
   if (socket && uncertain.get(socket)?.has(channel)) {
-    socket.close();
+    websocketService.disconnect();
     await ensureLoginConnection(session);
     assertCurrentSession(session);
     if (websocketService.getSocket() === socket) throw new Error('Chưa thể làm mới kết nối không rõ trạng thái.');

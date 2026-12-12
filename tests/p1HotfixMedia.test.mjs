@@ -77,3 +77,28 @@ test('Voice hotfix: canonical WAV roundtrips through real HTTP with range and ac
  const range=await fetch(base+link,{headers:{...headers,Range:'bytes=44-99'}});assert.equal(range.status,206);assert.ok(voiceBytesMatch(audio.slice(44,100),await range.arrayBuffer()));
  assert.equal((await fetch(base+link.split('?')[0],{headers})).status,404);assert.equal((await fetch(base+link)).status,403);
 });
+
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { createLocalMediaProxy } from '../scripts/local-media-proxy.ts';
+test('Media proxy: real browser-origin POST and recipient GET through the same middleware used by Vite',async t=>{
+ const {base}=await start(t);
+ const middleware=createLocalMediaProxy(Number(new URL(base).port),key);
+ const front=createServer((req,res)=>middleware(req,res,()=>{res.writeHead(404);res.end();}));
+ front.listen(0,'127.0.0.1');await once(front,'listening');t.after(()=>new Promise(r=>front.close(r)));
+ const origin='http://127.0.0.1:'+front.address().port;
+ const route='/api/media/local/files/'+scope;
+ const wav=Buffer.alloc(48);wav.write('RIFF');wav.writeUInt32LE(40,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(24000,24);wav.writeUInt32LE(48000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(4,40);wav.writeInt16LE(1000,44);wav.writeInt16LE(-1000,46);
+ const fixtures=[['anh.jpg','image/jpeg',await readFile(new URL('./fixtures/media/sample.jpg',import.meta.url))],['tai-lieu.pdf','application/pdf',await readFile(new URL('./fixtures/media/sample.pdf',import.meta.url))],['clip.mp4','video/mp4',await readFile(new URL('./fixtures/media/sample.mp4',import.meta.url))],['ghi-am.wav','audio/wav',wav]];
+ for(const [name,mime,bytes] of fixtures){
+  const headers={'Content-Type':mime,'X-File-Name':encodeURIComponent(name),'Origin':origin,'Sec-Fetch-Site':'same-origin','X-Lyra-Local-Gateway':'forged-key'};
+  const response=await fetch(origin+route,{method:'POST',headers,body:bytes});assert.equal(response.status,201,await response.clone().text());
+  const {path:link}=await response.json();
+  const received=await fetch(origin+link,{headers:{'Sec-Fetch-Site':'same-origin'}});assert.equal(received.status,200);assert.equal(received.headers.get('content-type'),mime);assert.deepEqual(Buffer.from(await received.arrayBuffer()),bytes);
+  assert.equal((await fetch(origin+link.split('?')[0])).status,404);
+  assert.equal((await fetch(origin+link,{headers:{'Sec-Fetch-Site':'cross-site'}})).status,403);
+  if(mime.startsWith('audio/')||mime.startsWith('video/')){const part=await fetch(origin+link,{headers:{Range:'bytes=0-7'}});assert.equal(part.status,206);assert.deepEqual(Buffer.from(await part.arrayBuffer()),bytes.subarray(0,8));}
+ }
+ assert.equal((await fetch(origin+route,{method:'POST',body:'bad',headers:{'Content-Type':'text/plain','Origin':'https://evil.test','Sec-Fetch-Site':'cross-site'}})).status,403);
+ assert.equal((await fetch(origin+'/api/media/local/health')).status,200);
+});

@@ -28,7 +28,7 @@ class FakeSocket {
 globalThis.WebSocket = FakeSocket;
 const { loginAccount, disconnectLoginSession } = await import('../src/services/loginService.ts');
 const { websocketService } = await import('../src/services/websocket.ts');
-const { peopleChatService } = await import('../src/services/peopleChatService.ts');
+const { peopleChatService, canSendBackgroundControls } = await import('../src/services/peopleChatService.ts');
 const { sendRoomMessage } = await import('../src/services/roomChatService.ts');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const sentChats = socket => socket.sent.filter(frame => frame.data.event === 'SEND_CHAT');
@@ -48,6 +48,7 @@ const ack = (id, name, to, mes, type = 0) => ({
 
 test('Gửi/nhận hai chiều A -> B và B -> A qua giao thức SEND_CHAT (WebSocket giả lập)', async () => {
   const aliceSocket = await login('alice');
+  assert.equal(canSendBackgroundControls(), false);
   const incomingToAlice = [];
   const unsubscribeAlice = websocketService.on('SEND_CHAT', frame => {
     if (frame.data?.to === 'alice') incomingToAlice.push(frame.data);
@@ -65,12 +66,14 @@ test('Gửi/nhận hai chiều A -> B và B -> A qua giao thức SEND_CHAT (WebS
   assert.equal(confirmed, false);
   aliceSocket.receive(ack(101, 'alice', 'bob', outgoingA.data.data.mes));
   assert.equal((await sentByAlice).content, 'Chào Bob 😍');
+  assert.equal(canSendBackgroundControls(), true);
   aliceSocket.receive(ack(102, 'bob', 'alice', 'Chào Alice'));
   assert.equal(incomingToAlice.length, 1);
   assert.equal(incomingToAlice[0].mes, 'Chào Alice');
   unsubscribeAlice();
 
   const bobSocket = await login('bob');
+  assert.equal(canSendBackgroundControls(), false);
   const sentByBob = peopleChatService.sendMessage('bob', 'alice', 'Đã nhận tin!');
   await tick();
   const outgoingB = sentChats(bobSocket).at(-1);
@@ -100,4 +103,40 @@ test('Tin cá nhân và tin nhóm không phát SEND_CHAT đồng thời; bỏ qu
   socket.receive(ack(203, 'alice', 'Team', 'Tin nhóm', 1));
   assert.equal((await roomPending).content, 'Tin nhóm');
   disconnectLoginSession();
+});
+
+test('Hotfix 4: call packet and normal/group sends share the queue, no cross ACK', async () => {
+  const {sendCallPacket}=await import('../src/services/callTransport.ts');
+  const socket=await login('alice');
+  try {
+    const pending=peopleChatService.sendMessage('alice','bob','message');
+    const call=sendCallPacket('bob',{type:'invite',callId:'c1',mode:'voice'});
+    const group=sendRoomMessage('Team','group');
+    await tick();assert.equal(sentChats(socket).length,1);
+    const unrelated='LYRA_CALL_V1:'+JSON.stringify({type:'invite',callId:'other',mode:'voice',at:Date.now()});
+    socket.receive(ack(71,'alice','bob',unrelated));await tick();assert.equal(sentChats(socket).length,1);
+    socket.receive(ack(72,'alice','bob','message'));assert.equal((await pending).id,'72');
+    await tick();assert.equal(sentChats(socket).length,2);
+    const packet=sentChats(socket)[1].data.data.mes;assert.ok(packet.startsWith('LYRA_CALL_V1:'));
+    socket.receive(ack(73,'alice','bob',packet));await call;
+    await tick();assert.equal(sentChats(socket).length,3);
+    socket.receive(ack(74,'alice','Team','group',1));assert.equal((await group).id,'74');
+  } finally {disconnectLoginSession();}
+});
+
+test('Hotfix 4: recipient-only call signals do not block ICE; later text uses a new socket',async()=>{
+  const {sendCallPacket}=await import('../src/services/callTransport.ts');
+  const old=await login('alice');
+  try {
+    await sendCallPacket('bob',{type:'invite',callId:'test',mode:'voice'});
+    await sendCallPacket('bob',{type:'ice',callId:'test',candidate:'fake'});
+    assert.equal(sentChats(old).length,2);
+    const next=peopleChatService.sendMessage('alice','bob','after call');
+    await tick();const fresh=FakeSocket.instances.at(-1);assert.notEqual(fresh,old);
+    fresh.open();fresh.receive({event:'RE_LOGIN',status:'success',data:{RE_LOGIN_CODE:'new-code'}});
+    await tick();assert.equal(sentChats(fresh).length,1);
+    old.receive({event:'SEND_CHAT',status:'error',mes:'late error'});
+    fresh.receive(ack(90,'alice','bob','after call'));assert.equal((await next).id,'90');
+    assert.equal(sentChats(old).length,2);
+  }finally{disconnectLoginSession();}
 });
