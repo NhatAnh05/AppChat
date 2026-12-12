@@ -1,4 +1,5 @@
 import {readCustomizations,saveCustomizations,updateCustomization,afterClear,type ChatCustomization} from './services/chatCustomization';
+import GroupCallOverlay from "./components/GroupCallOverlay";
 import CallOverlay from './components/CallOverlay';
 import {isCallPacket} from './services/callTransport';
 import {requestCall} from './services/callEvents';
@@ -704,6 +705,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     return (
         <main className={`app-shell lyra-workspace ${selectedChat ? "lyra-chat-selected" : ""} ${activeSection === "Tin nhắn" ? "lyra-messages-view" : ""} ${theme === "dark" ? "theme-dark" : ""} ${activeSection === "Danh bạ" ? "contacts-view" : ""} ${activeSection === "Yêu thích" ? "lyra-favorites-view lyra-messages-view" : ""} ${activeSection === "Thư mục" ? "lyra-folders-view" : ""}`}>
             <CallOverlay key={currentUserId} username={currentUserId}/>
+            <GroupCallOverlay key={"group-"+currentUserId} username={currentUserId}/>
             <Sidebar unreadCount={unreadTotal} activeSection={notificationsOpen ? "Thông báo" : activeSection} onSectionChange={(section) => {if(section === "Thông báo"){setNotificationsOpen(true);return;}setNotificationsOpen(false);setSettingsOpen(false);setActiveSection(section); if(section !== "Cài đặt")setSelectedChat(null);}} settingsOpen={settingsOpen}
                      onSettingsToggle={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}} onLogout={handleLogout}/>
 
@@ -716,7 +718,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 onAddFriend={() => openCompose("people")}
                 onOpenFriend={entry => openConversation(mapContactToChat(entry, "people"))}
             /> : <>
-                {activeSection === "Cuộc gọi" ? <CallDirectory friends={friends}/> : activeSection === "Yêu thích" ? <FavoriteDirectory chats={presentedChats.filter(c=>pinnedIds.includes(c.id))} selectedId={selectedChat?.id} onSelect={chat=>openConversation(chat,true)} onRemove={id=>{toggleFavorite(id);if(selectedChat?.id===id)setSelectedChat(null);}}/> : <ChatList
+                {activeSection === "Cuộc gọi" ? <CallDirectory friends={friends} username={currentUserId}/> : activeSection === "Yêu thích" ? <FavoriteDirectory chats={presentedChats.filter(c=>pinnedIds.includes(c.id))} selectedId={selectedChat?.id} onSelect={chat=>openConversation(chat,true)} onRemove={id=>{toggleFavorite(id);if(selectedChat?.id===id)setSelectedChat(null);}}/> : <ChatList
                     chats={activeSection === "Nhóm" ? filteredChats.filter(chat => chat.kind === "group") : activeSection === "Yêu thích" ? filteredChats.filter(chat => pinnedIds.includes(chat.id)) : activeSection === "Cuộc gọi" ? [] : filteredChats}
                     custom={custom} onCustomize={changeCustom} onUnread={markUnread} onRead={id=>setUnreadLedger(old=>markChatRead(old,id))} onDelete={deleteChat} onArchive={toggleArchive}
                     selectedId={selectedChat?.id}
@@ -730,7 +732,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     onCompose={() => openCompose(activeSection === "Nhóm" ? "group" : "people")}
                 />}
                 <section className="conversation-panel" aria-label="Nội dung cuộc trò chuyện">
-                    {activeSection === "Cuộc gọi" ? <div className="lyra-call-empty"><span className="lyra-section-art"><i className="bi bi-telephone-fill"/></span><h2>Chưa có cuộc gọi nào</h2><p>Lịch sử cuộc gọi, cuộc gọi nhỡ và cuộc gọi đã thực hiện sẽ hiển thị tại đây khi có dữ liệu.</p><div className="lyra-section-actions"><button className="directory-primary" onClick={()=>{const to=window.prompt("Tên tài khoản cần gọi");if(to?.trim())requestCall(to.trim(),"voice");}}><i className="bi bi-telephone"/> Gọi thoại mới</button><button className="directory-filter" onClick={()=>{const to=window.prompt("Tên tài khoản cần gọi");if(to?.trim())requestCall(to.trim(),"video");}}><i className="bi bi-camera-video"/> Gọi video mới</button></div></div>
+                    {activeSection === "Cuộc gọi" ? <div className="lyra-call-empty"><span className="lyra-section-art"><i className="bi bi-telephone-fill"/></span><h2>Cuộc gọi của bạn</h2><p>Chọn người liên hệ hoặc gọi lại từ lịch sử bên trái.</p><div className="lyra-section-actions"><button className="directory-primary" onClick={()=>{const to=window.prompt("Tên tài khoản cần gọi");if(to?.trim())requestCall(to.trim(),"voice");}}><i className="bi bi-telephone"/> Gọi thoại mới</button><button className="directory-filter" onClick={()=>{const to=window.prompt("Tên tài khoản cần gọi");if(to?.trim())requestCall(to.trim(),"video");}}><i className="bi bi-camera-video"/> Gọi video mới</button></div></div>
                         : activeSection === "Nhóm" && !selectedChat ? <GroupDashboard
                             groups={groups}
                             groupAliases={groupAliases}

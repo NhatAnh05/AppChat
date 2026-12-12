@@ -2,7 +2,7 @@ import {parseChatTime} from '../utils/chatTime';
 import {afterClear} from '../services/chatCustomization';
 import {themes,quickEmojis,type ChatCustomization,type ChatTheme} from '../services/chatCustomization';
 import type {CSSProperties} from 'react';
-import {requestCall} from '../services/callEvents';
+import {requestCall,requestGroupCall} from '../services/callEvents';
 import { currentSessionSignal, isCurrentSession } from '../services/sessionScope.ts';
 import { useEffect, useRef, useState } from 'react'
 import { useDispatch, useSelector, useStore } from 'react-redux'
@@ -231,8 +231,8 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                     {chat.kind === 'people' && presenceError && <small role="status" title={presenceError} style={{color:'#b45309',fontSize:'11px'}}>Không kiểm tra được: {presenceError}</small>}
                 </div>
                 <div className="chat-header-actions">
-                    {chat.kind!=='group' && <><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => requestCall(chat.id,"voice")}><i className="bi bi-telephone" /></button>
-                    <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" onClick={() => requestCall(chat.id,"video")}><i className="bi bi-camera-video" /></button>
+                    {<><button type="button" className="chat-circle-btn" title="Gọi thoại" aria-label="Gọi thoại" onClick={() => chat.kind==='group'?requestGroupCall(chat.name,"voice",displayMembers.map(m=>m.name)):requestCall(chat.id,"voice")}><i className="bi bi-telephone" /></button>
+                    <button type="button" className="chat-circle-btn" title="Gọi video" aria-label="Gọi video" onClick={() => chat.kind==='group'?requestGroupCall(chat.name,"video",displayMembers.map(m=>m.name)):requestCall(chat.id,"video")}><i className="bi bi-camera-video" /></button>
                     </>}
                     <button type="button" className="chat-tools-trigger" title="Tìm kiếm và công cụ tin nhắn" aria-label="Tìm kiếm và công cụ tin nhắn" aria-expanded={toolsOpen} onClick={() => setToolsOpen(old => !old)}><i className="bi bi-search" /></button>
                     <button type="button" className="chat-circle-btn" title="Thông tin" aria-label="Thông tin" onClick={() => { void openDetails(); }}><i className="bi bi-info-circle" /></button>

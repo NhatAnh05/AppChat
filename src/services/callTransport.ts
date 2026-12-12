@@ -9,7 +9,7 @@ export function subscribeCallPackets(user:string, callback:(data:Record<string,u
  return websocketService.on('SEND_CHAT',frame=>{
   const row=parseServerChatMessage(frame.data);
   if(frame.status==='error'||!row||row.type!==0||!sameChatUser(row.to,user)||sameChatUser(row.name,user)||!isCallPacket(row.mes))return;
-  try{const p=JSON.parse(row.mes.slice(CALL_PREFIX.length));if(!p||typeof p.callId!=='string'||typeof p.at!=='number'||Math.abs(Date.now()-p.at)>120000||!['invite','preparing','accept','reject','hangup','offer','answer','ice'].includes(p.type))return;
+  try{const p=JSON.parse(row.mes.slice(CALL_PREFIX.length));if(!p||typeof p.callId!=='string'||typeof p.at!=='number'||Math.abs(Date.now()-p.at)>120000||!['invite','preparing','accept','reject','hangup','offer','answer','ice','group-invite','group-query','group-join','group-roster','group-leave','group-end','group-offer','group-answer','group-ice'].includes(p.type))return;
   if(p.type==='invite'&&!['voice','video'].includes(p.mode))return;
   callback({...p,from:row.name,type:p.type==='invite'?'incoming':p.type});}catch{/* invalid packet */}
  });
