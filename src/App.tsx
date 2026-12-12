@@ -1,3 +1,4 @@
+import {NotificationPage} from "./components/NotificationPage";
 import { readPreferences as readUserPreferences, savePreferences as saveUserPreferences } from "./services/userPreferences";
 import {readCustomizations,saveCustomizations,updateCustomization,afterClear,type ChatCustomization} from './services/chatCustomization';
 import GroupCallOverlay from "./components/GroupCallOverlay";
@@ -51,7 +52,7 @@ import {userService} from "./services/userService.ts";
 import { parseChatBackup, MAX_CHAT_BACKUP_BYTES } from "./services/chatBackup.ts";
 import { readPreferences, savePreferences, isHidden, type MessagePreferences } from "./services/p4MessageTools.ts";
 import { isUserMessage } from "./services/messageWorkspace.ts";
-import { addNotice, messageNotice, notices, markNotice, unlockNoticeSound } from "./services/notificationCenter.ts";
+import { addNotice, messageNotice, notices, unlockNoticeSound } from "./services/notificationCenter.ts";
 import { PRESENCE_REFRESH_MS } from "./services/chatRefreshPolicy.ts";
 import { logoutCurrentSession } from "./services/logoutService.ts";
 import { setContactOnline, clearOnlineStatuses, expireOnlineStatuses, recordContactIncoming } from "./features/contacts/contactsSlice";
@@ -715,9 +716,9 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             <CallOverlay key={currentUserId} username={currentUserId}/>
             <GroupCallOverlay key={"group-"+currentUserId} username={currentUserId}/>
             <Sidebar notificationCount={noticeCount} unreadCount={unreadTotal} activeSection={notificationsOpen ? "Thông báo" : activeSection} onSectionChange={(section) => {if(section === "Thông báo"){setNotificationsOpen(true);return;}setNotificationsOpen(false);setSettingsOpen(false);setActiveSection(section); if(section !== "Cài đặt")setSelectedChat(null);}} settingsOpen={settingsOpen}
-                     onSettingsToggle={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}} onLogout={handleLogout}/>
+                     onSettingsToggle={() => {setNotificationsOpen(false);setSettingsOpen(true);setActiveSection("Cài đặt");}} onLogout={handleLogout}/>
 
-            {activeSection === "Lưu trữ" ? <section className="lyra-archive-page"><header><h1><i className="bi bi-archive"/> Lưu trữ</h1><p>Quản lý cuộc trò chuyện đã ẩn trên thiết bị này.</p></header><h2>Đã lưu trữ ({presentedChats.filter(c=>archivedIds.includes(c.id)).length})</h2>{presentedChats.filter(c=>archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Bỏ lưu trữ</button></div>)}{!presentedChats.some(c=>archivedIds.includes(c.id))&&<p>Chưa có cuộc trò chuyện lưu trữ.</p>}<h2>Cuộc trò chuyện hiện tại</h2>{presentedChats.filter(c=>!archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Lưu trữ</button></div>)}</section> : activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={value=>saveUserPreferences(currentUserId,{...preferences,theme:value})} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
+            {notificationsOpen ? <NotificationPage key={currentUserId} user={currentUserId} rows={noticeRows} onOpen={n=>{const c=presentedChats.find(x=>x.id===n.chatId);if(c)openConversation(c);}}/> : activeSection === "Lưu trữ" ? <section className="lyra-archive-page"><header><h1><i className="bi bi-archive"/> Lưu trữ</h1><p>Quản lý cuộc trò chuyện đã ẩn trên thiết bị này.</p></header><h2>Đã lưu trữ ({presentedChats.filter(c=>archivedIds.includes(c.id)).length})</h2>{presentedChats.filter(c=>archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Bỏ lưu trữ</button></div>)}{!presentedChats.some(c=>archivedIds.includes(c.id))&&<p>Chưa có cuộc trò chuyện lưu trữ.</p>}<h2>Cuộc trò chuyện hiện tại</h2>{presentedChats.filter(c=>!archivedIds.includes(c.id)).map(c=><div className="lyra-archive-row" key={c.id}><button onClick={()=>openConversation(c)}>{c.displayName??c.name}<small>{c.lastMessage}</small></button><button onClick={()=>toggleArchive(c.id)}>Lưu trữ</button></div>)}</section> : activeSection === "Cài đặt" ? <SettingsDialog theme={theme} onThemeChange={value=>saveUserPreferences(currentUserId,{...preferences,theme:value})} onLogout={handleLogout} onClose={() => {setSettingsOpen(false);setActiveSection("Tin nhắn");}} /> : activeSection === "Thư mục" ? <FolderDirectory key={currentUserId} userId={currentUserId} chats={presentedChats} onOpen={chat=>openConversation(chat)}/> : activeSection === "Danh bạ" ? <ContactDirectory
                 onRefresh={() => { void refreshUserList(); }}
                 onCreateRoom={() => openCompose("group")}
                 onJoinRoom={() => openCompose("join")}
@@ -782,12 +783,6 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     </div>
                 </section>
             </>}
-            {notificationsOpen && <div className="lyra-modal-backdrop" onMouseDown={event => {if (event.target === event.currentTarget) setNotificationsOpen(false);}}>
-                <section className="lyra-modal lyra-notification-center" role="dialog" aria-modal="true" aria-label="Thông báo tin nhắn chưa đọc">
-                    <header className="lyra-notifications-heading"><div><h2>Thông báo</h2><p>{noticeCount} thông báo chưa đọc</p></div><button onClick={()=>markNotice(currentUserId)}>Đọc tất cả</button><button aria-label="Đóng" onClick={()=>setNotificationsOpen(false)}>×</button></header>
-                    <div className="lyra-notifications-list">{noticeRows.map(n=><div className="lyra-notification-item" key={n.id}><button type="button" style={{flex:1,textAlign:'left',background:'transparent',border:0,color:'inherit'}} onClick={()=>{markNotice(currentUserId,n.id);const c=presentedChats.find(x=>x.id===n.chatId);if(c)openConversation(c);}}><strong>{n.title}</strong><small style={{display:'block'}}>{new Date(n.at).toLocaleString('vi-VN')}</small></button>{!n.read&&<button aria-label="Đánh dấu đã đọc" onClick={()=>markNotice(currentUserId,n.id)}>✓</button>}</div>)}{!noticeRows.length&&<p>Chưa có thông báo.</p>}</div>
-                </section>
-            </div>}
             {composeOpen && <div className="lyra-modal-backdrop" onMouseDown={(e) => {if (e.target === e.currentTarget && !composeBusy) setComposeOpen(false);}}>
                 <form className="lyra-modal" onSubmit={event => {void handleComposeSubmit(event);}}>
                     <h2>{composeMode === "group" ? "Tạo nhóm mới (API 6)" : composeMode === "join" ? "Tham gia nhóm (JOIN_ROOM)" : "Tạo cuộc trò chuyện"}</h2>
