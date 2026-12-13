@@ -77,7 +77,7 @@ export function GroupDashboard({
     try {
       if(confirmAction==='disband')await onDisband(name);else await onLeave(name);
       setConfirmRoom(null);
-      setFeedback({ type: 'success', text: confirmAction==='disband'?`Đã giải tán nhóm "${name}".`:`Bạn đã rời nhóm "${name}".` });
+      setFeedback({ type: 'success', text: confirmAction==='disband'?`Đã giải tán nhóm "${name}" trong LyraChat.`:`Bạn đã rời nhóm "${name}".` });
     } catch (error) {
       setFeedback({ type: 'error', text: readableGroupError(error) });
     } finally {
@@ -153,12 +153,12 @@ export function GroupDashboard({
                 </button>
                 <button type="button" onClick={() => void copyRoom(group.name,"link")}><i className="bi bi-link-45deg" /> Link mời</button>
                 {ownership==='owner' ? <>
-                  <button type="button" className="danger" disabled={!canDisband} title={canDisband?"Giải tán nhóm cho tất cả thành viên":"Máy chủ chưa cung cấp API giải tán nhóm"} onClick={()=>{setConfirmAction('disband');setConfirmRoom(group.name);setFeedback(null);}}><i className="bi bi-trash3" /> Giải tán nhóm</button>
+                  <button type="button" className="danger" disabled={!canDisband} title={canDisband?"Giải tán nhóm trong LyraChat":"Máy chủ chưa cung cấp API giải tán nhóm"} onClick={()=>{setConfirmAction('disband');setConfirmRoom(group.name);setFeedback(null);}}><i className="bi bi-trash3" /> Giải tán nhóm</button>
                 </> : ownership==='unknown' ? <button type="button" disabled={history?.loading} onClick={()=>onCheckRole(group.name)}><i className="bi bi-shield-check" /> {history?.loading?'Đang xác minh...':'Kiểm tra quyền'}</button> : <button type="button" className="danger" onClick={() => { setConfirmAction('leave');setConfirmRoom(group.name); setFeedback(null); }}>
                   <i className="bi bi-box-arrow-right" /> Rời nhóm
                 </button>}
               </div>
-              {ownership==='owner' && <p className="lyra-group-action-note">{canDisband?'Chỉ trưởng nhóm được giải tán nhóm cho tất cả thành viên.':'Bạn có quyền giải tán nhóm; máy chủ chưa cung cấp API thực thi.'}</p>}
+              {ownership==='owner' && <p className="lyra-group-action-note">{canDisband?'Chỉ trưởng nhóm được giải tán. Trạng thái đồng bộ qua lịch sử máy chủ.':'Bạn có quyền giải tán nhóm; máy chủ chưa cung cấp API thực thi.'}</p>}
               {ownership==='unknown' && <p className="lyra-group-action-note">Làm mới quyền trước khi quản lý hoặc rời nhóm.</p>}
             </article>
           );})}
@@ -170,7 +170,7 @@ export function GroupDashboard({
           <section className="lyra-modal lyra-group-confirm" role="dialog" aria-modal="true" aria-label={confirmAction==='disband'?'Xác nhận giải tán nhóm':'Xác nhận rời nhóm'}>
             <span className="lyra-group-confirm-icon"><i className="bi bi-box-arrow-right" /></span>
             <h2>{confirmAction==='disband'?'Giải tán':'Rời'} nhóm “{confirmRoom}”?</h2>
-            <p>{confirmAction==='disband'?'Nhóm sẽ bị giải tán cho tất cả thành viên sau khi máy chủ xác nhận. Hành động này không thể hoàn tác.':'Bạn sẽ không còn thấy nhóm sau khi máy chủ xác nhận rời nhóm. Các thành viên khác không bị ảnh hưởng.'}</p>
+            <p>{confirmAction==='disband'?'LyraChat sẽ ẩn nhóm và khóa gửi tin sau khi xác nhận sự kiện giải tán. Các thành viên dùng bản mới sẽ đồng bộ trạng thái. API cũ không xóa phòng khỏi máy chủ. Hành động này không thể hoàn tác trong ứng dụng.':'Bạn sẽ không còn thấy nhóm sau khi máy chủ xác nhận rời nhóm. Các thành viên khác không bị ảnh hưởng.'}</p>
             {feedback?.type === 'error' && <p role="alert" className="lyra-groups-alert error">{feedback.text}</p>}
             <div className="lyra-modal-actions">
               <button type="button" disabled={Boolean(leavingRoom)} onClick={() => setConfirmRoom(null)}>Hủy</button>

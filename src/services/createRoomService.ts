@@ -1,3 +1,5 @@
+import { assertSoftRoomActive } from './softGroupDisband.ts';
+import { getAuthenticatedUsername } from './loginService.ts';
 import { IncompleteRoomSuccess, isSparseRoomSuccess, verifyRoomMembership, recordRoomMutationAck } from './roomMembershipRecovery.ts';
 import { currentSessionSignal, assertCurrentSession } from './sessionScope.ts';
 import { ensureCorrelatedConnection, enqueueAuthenticatedRequest, quarantineResponse } from './requestCorrelation.ts';
@@ -95,7 +97,7 @@ async function sendCreateRoom(name: string, options: CreateRoomOptions): Promise
 
 export function createRoom(rawName: string, options: CreateRoomOptions = {}): Promise<CreatedRoom> {
   let name: string;
-  try { name = normalizeRoomName(rawName); }
+  try { name = normalizeRoomName(rawName); assertSoftRoomActive(getAuthenticatedUsername(),name); }
   catch (error) { return Promise.reject(error); }
   const session=currentSessionSignal();
   if (pending?.session===session) {

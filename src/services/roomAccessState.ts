@@ -1,3 +1,6 @@
+import { isSoftDisbanded } from './softGroupDisband.ts';
+import { getAuthenticatedUsername } from './loginService.ts';
+import { readLoginSession } from './sessionStore.ts';
 import { currentSessionSignal, isCurrentSession } from './sessionScope.ts';
 
 // A directory entry is not authorization. An explicit denial must win over
@@ -13,7 +16,7 @@ const canonicalNames=new Map<string,string>();
 const versions=new Map<string,number>();
 const listeners=new Set<(name:string,message:string)=>void>();
 function resetIfNeeded(){const session=currentSessionSignal();if(scope!==session){scope=session;denied.clear();unverified.clear();canonicalNames.clear();versions.clear();}}
-export function roomAccessDenied(name:string):boolean{resetIfNeeded();return denied.has(key(name));}
+export function roomAccessDenied(name:string):boolean{resetIfNeeded();return isSoftDisbanded(getAuthenticatedUsername()??readLoginSession()?.username,name)||denied.has(key(name));}
 export function roomAccessUnverified(name:string):boolean{resetIfNeeded();return unverified.has(key(name));}
 export function markRoomAccessUnverified(name:string,session=currentSessionSignal()):void{if(!isCurrentSession(session))return;resetIfNeeded();unverified.add(key(name));}
 export function roomAccessVersion(name:string):number{resetIfNeeded();return versions.get(key(name))??0;}

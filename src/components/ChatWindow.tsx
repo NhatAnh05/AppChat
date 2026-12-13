@@ -204,7 +204,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
 
     const handleDisband=async()=>{
         if(!chat||chat.kind!=='group'||ownership!=='owner'||!canDisband||!onDisbandRoom||leaveBusy||!isCurrentSession(session))return;
-        if(!window.confirm(`Giải tán nhóm “${chat.name}” cho tất cả thành viên? Hành động này không thể hoàn tác.`))return;
+        if(!window.confirm(`Giải tán nhóm “${chat.name}” trong LyraChat? Thành viên dùng bản mới sẽ đồng bộ trạng thái; API cũ không xóa phòng khỏi máy chủ. Hành động này không thể hoàn tác.`))return;
         setLeaveBusy(true);setRoomError('');
         try{await onDisbandRoom(chat.name);setDetailOpen(false);}catch(error){setRoomError(readableGroupError(error));}finally{setLeaveBusy(false);}
     };

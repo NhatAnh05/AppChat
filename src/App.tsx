@@ -1,3 +1,4 @@
+import { isSoftDisbanded, onSoftDisband, parseSoftDisband } from './services/softGroupDisband.ts';
 import { sameMediaTransmission } from './services/mediaTransmission.ts';
 import { canReceiveGroupMessage, verifiedGroupRole, verifiedGroupNames, hasVerifiedGroupMembership, GroupMembershipEvents, type GroupFilter } from './services/groupMembershipEvents.ts';
 import { groupDisbandEvent, parseDisbandNotice } from './services/groupDisbandProtocol.ts';
@@ -39,7 +40,7 @@ import { directoryCandidates, hasDirectConversation, isDirectConversationMessage
 import { readStableContactList } from "./services/contactListSync";
 import { groupDisplayName, readGroupAliases, updateGroupAlias } from "./services/groupLocalPreferences.ts";
 import { resolveRoomJoinInput } from "./services/groupInvitation.ts";
-import { getRoomHistory, leaveRoom, disbandRoom } from "./services/roomChatService.ts";
+import { getRoomHistory, leaveRoom, disbandRoom, softDisbandRoom } from "./services/roomChatService.ts";
 import { MAX_ROOM_NAME_LENGTH } from "./services/createRoomProtocol.ts";
 import { mapRoomMessage, roomChatId, parseRoomHistoryResponse } from "./services/roomChatProtocol.ts";
 import { assertGroupCanLeave, makeGroupContact, readableGroupError, sameGroupName } from "./services/groupManagement.ts";
@@ -168,6 +169,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const [roomBuffer] = useState(()=>new GroupRealtimeBuffer());
     const [membershipEvents]=useState(()=>new GroupMembershipEvents());
     const memberRefreshTimes=useRef(new Map<string,number>());
+    const disbandRefreshes=useRef(new Set<string>());
     const receivedGroupEvents=useRef(new Set<string>());
     const groupRevision = useRef(0);
     const recentMembership=useRef(new Map<string,RecentMembership>());
@@ -300,6 +302,19 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if(data.name.trim().toLowerCase()===currentUserId.trim().toLowerCase())return;
         if(data.type===1) {
             if(roomAccessDenied(data.to))return;
+            const marker=parseSoftDisband(decodeChatContent(data.mes));
+            if(marker){
+                // Do not trust the packet itself. Read the server history and owner.
+                const group=store.getState().contacts.groups.find(g=>sameGroupName(g.id,data.to));
+                const snapshot=group&&store.getState().messages.historyByChat[roomChatId(group.id)];
+                const owner=snapshot?.roomOwner??snapshot?.roomReportedOwner;
+                const key=data.to.trim().toLowerCase();
+                if(group&&sameGroupName(marker.room,data.to)&&(!owner||sameGroupName(owner,data.name))&&!disbandRefreshes.current.has(key)) {
+                    disbandRefreshes.current.add(key);
+                    void getRoomHistory(data.to,1,{signal:session,fallbackOnMalformed:false,fallbackOnTimeout:false}).catch(()=>{}).finally(()=>disbandRefreshes.current.delete(key));
+                }
+                return;
+            }
             const group=store.getState().contacts.groups.find(entry=>sameGroupName(entry.id,data.to));
             if(group&&!roomAccessUnverified(group.id)&&canReceiveGroupMessage(store.getState().messages.historyByChat[roomChatId(group.id)],currentUserId,data.name))publishRoomMessage(data,group);
             else {
@@ -440,7 +455,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     lastContactAttempt.current=Date.now();
                     return contactService.getUserList({fresh:true});
                 },()=>groupRevision.current,()=>assertCurrentSession(session));
-                setGroupSearchNames(items.filter(item=>item.type===1).map(item=>item.name));
+                setGroupSearchNames(items.filter(item=>item.type===1&&!isSoftDisbanded(currentUserId,item.name)).map(item=>item.name));
                 const current=store.getState().contacts;
                 const known:UserListItem[]=[...current.friends.map(f=>({name:f.id,type:0 as const,actionTime:f.detail??''})),...current.groups.map(g=>({name:g.id,type:1 as const,actionTime:g.detail??''})),...savedContactsRef.current.map(name=>({name,type:0 as const,actionTime:''})),...readRoomHints(currentUserId).map(name=>({name,type:1 as const,actionTime:''}))];
                 const hintNames=readRoomHints(currentUserId);
@@ -471,13 +486,14 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                         }
                         continue;
                     }
+                    if(isSoftDisbanded(currentUserId,item.name))continue;
                     const mutation=recentMembership.current.get(item.name.trim().toLowerCase());
                     if(mutation&&!mutation.joined&&Date.now()<mutation.until)continue;
                     const knownGroup=store.getState().contacts.groups.find(g=>sameGroupName(g.id,item.name));
                     if(isHistoryUnsupported('room',item.name)||(unchanged&&Date.now()-checked!.at<(checked!.verified?25_000:60_000)))continue;
                     const revision=groupRevision.current, version=roomAccessVersion(item.name);
                     try{
-                        const result=await getRoomHistory(item.name,1,{signal:session,fallbackOnMalformed:false,fallbackOnTimeout:false});
+                        const result=await getRoomHistory(item.name,1,{signal:session,scanDisbandHistory:!knownGroup,fallbackOnMalformed:false,fallbackOnTimeout:false});
                         assertCurrentSession(session);
                         if(revision!==groupRevision.current||version!==roomAccessVersion(item.name))continue;
                         const verified=sameGroupName(result.room.name,item.name)&&isVerifiedRoomMember(currentUserId,result.room.user,result.room.owner??result.room.reportedOwner,result.serverConfirmed);
@@ -573,6 +589,27 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         setGroupNotice(notice);
         addMembershipNotice(currentUserId,notice,roomChatId(name));
     }),[session,store,dispatch,roomBuffer,currentUserId,membershipEvents]);
+
+    // A durable owner-issued SEND_CHAT marker is an app-level disband, not a server delete.
+    useEffect(()=>onSoftDisband(({user,room,owner,requestId,member})=>{
+        if(!isCurrentSession(session)||!sameGroupName(user,currentUserId))return;
+        const wasKnown=store.getState().contacts.groups.some(g=>sameGroupName(g.id,room));
+        groupRevision.current++;
+        roomBuffer.discard(room);membershipEvents.forget(room);
+        recentMembership.current.delete(room.trim().toLowerCase());
+        rememberRoomHint(currentUserId,room,false);
+        candidateChecks.current.delete(activityKey({type:1,name:room,actionTime:''}));
+        dispatch(removeGroup(room));dispatch(clearConversationMessages(roomChatId(room)));
+        setGroupSearchNames(old=>old.filter(name=>!sameGroupName(name,room)));
+        setSelectedChat(old=>old?.kind==='group'&&sameGroupName(old.name,room)?null:old);
+        setUnreadLedger(old=>markChatRead(old,roomChatId(room)));
+        markConversationNoticesRead(currentUserId,roomChatId(room));
+        if(member||wasKnown){
+            const title=`Trưởng nhóm ${owner} đã giải tán nhóm “${room}” trong LyraChat.`;
+            addNotice(currentUserId,{id:`disband:${roomChatId(room).toLowerCase()}:${requestId}`,kind:'group-membership',title,chatId:roomChatId(room)});
+            setGroupNotice(title);
+        }
+    }),[currentUserId,session,store,dispatch,roomBuffer,membershipEvents]);
 
     // This is a backend-only event. Re-read the authoritative room before
     // removing it, so a stale/duplicate notification cannot delete a live room.
@@ -754,9 +791,14 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
 
     const disbandGroupFromDashboard = async (roomName:string) => {
         assertCurrentSession(session);
-        await disbandRoom(roomName,disbandEvent);
-        assertCurrentSession(session);
-        onGroupLeft(roomName,true);
+        if(disbandEvent){
+            await disbandRoom(roomName,disbandEvent);
+            assertCurrentSession(session);
+            onGroupLeft(roomName,true);
+        }else{
+            await softDisbandRoom(roomName);
+            assertCurrentSession(session);
+        }
     };
 
     const openGroup = (group: ContactEntry) => {
@@ -988,7 +1030,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                         : activeSection === "Nhóm" && !currentChat ? <GroupDashboard
                             groups={verifiedGroups}
                             groupFilter={groupFilter} onGroupFilterChange={setGroupFilter}
-                            canDisband={!!disbandEvent} onDisband={disbandGroupFromDashboard}
+                            canDisband={true} onDisband={disbandGroupFromDashboard}
                             groupAliases={groupAliases}
                             currentUserId={currentUserId}
                             historyByChat={historyByChat}
@@ -1011,7 +1053,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                                                 onCheckPresence={checkSelectedPresence}
                                                 onOpenApiLog={() => {setApiLogs([...apiLogBuffer.current]);setApiLogOpen(true);}}
                                                 onLeaveRoom={leaveGroupFromDashboard}
-                                                canDisband={!!disbandEvent} onDisbandRoom={disbandGroupFromDashboard}
+                                                canDisband={true} onDisbandRoom={disbandGroupFromDashboard}
                                                 onRenameGroup={renameLocalGroup}
                                                 unreadCount={noticeCount} onOpenNotifications={() => setNotificationsOpen(true)}
                                                 onBack={() => setSelectedChat(null)} onCompose={() => openCompose("people")} onOpenSettings={() => {setSettingsOpen(true);setActiveSection("Cài đặt");}}/>

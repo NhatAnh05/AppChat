@@ -3,7 +3,7 @@
  */
 const PREFIX = "LYRA_INTERACT_V1:";
 export type ReplyReference = { id: string; sender: string; excerpt: string };
-export type ControlKind = "edit" | "recall" | "pin" | "unpin" | "typing" | "delivered" | "seen";
+export type ControlKind = "edit" | "recall" | "pin" | "unpin" | "typing" | "delivered" | "seen" | "group-disband";
 export type Interaction =
   | {kind: "expiring"; text: string; seconds: number}
   | {kind: "control"; action: ControlKind; targetId: string; text?: string}
@@ -36,7 +36,7 @@ export function parseInteraction(content: string): Interaction | null {
     if (!parsed || typeof parsed !== "object") return null;
     const value = parsed as Record<string, unknown>;
     if(value.kind === "expiring" && typeof value.text === "string" && value.text.length<=6000 && typeof value.seconds === "number" && [30,60,300,3600].includes(value.seconds)) return {kind:"expiring",text:value.text,seconds:value.seconds};
-    if (value.kind === "control" && ["edit","recall","pin","unpin","typing","delivered","seen"].includes(String(value.action)) && typeof value.targetId === "string" && value.targetId.length <= 100 && (value.text === undefined || (typeof value.text === "string" && value.text.length <= 6000))) return {kind:"control",action:value.action as ControlKind,targetId:value.targetId,text:value.text as string|undefined};
+    if (value.kind === "control" && ["edit","recall","pin","unpin","typing","delivered","seen","group-disband"].includes(String(value.action)) && typeof value.targetId === "string" && value.targetId.length <= 100 && (value.text === undefined || (typeof value.text === "string" && value.text.length <= 6000))) return {kind:"control",action:value.action as ControlKind,targetId:value.targetId,text:value.text as string|undefined};
     if (value.kind === "reaction" && typeof value.targetId === "string" && value.targetId.length <= 100 &&
         typeof value.emoji === "string" && value.emoji.length <= 12 &&
         (value.operation === undefined || value.operation === "add" || value.operation === "remove"))

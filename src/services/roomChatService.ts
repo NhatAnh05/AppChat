@@ -1,3 +1,4 @@
+import { assertSoftRoomActive, isSoftDisbanded, makeSoftDisbandContent, parseSoftDisband, rememberSoftDisband, SoftDisbandedError, verifiedSoftDisband } from './softGroupDisband.ts';
 import { groupDisbandEvent, parseDisbandAck } from './groupDisbandProtocol.ts';
 import { clientId } from '../utils/clientId.ts';
 import { confirmedRoomMemberNames } from './roomRoster.ts';
@@ -15,7 +16,7 @@ import { requestChatHistory } from './chatHistoryTransport.ts';
 import { ensureCorrelatedConnection, quarantineResponse, UnconfirmedSendError, enqueueAuthenticatedRequest } from './requestCorrelation.ts';
 import { enqueueChatSend } from './chatSendQueue.ts';
 
-type Options={fallbackOnTimeout?:boolean;fallbackOnMalformed?:boolean;timeoutMs?:number;signal?:AbortSignal;knownMessageIds?:readonly string[]};
+type Options={scanDisbandHistory?:boolean;fallbackOnTimeout?:boolean;fallbackOnMalformed?:boolean;timeoutMs?:number;signal?:AbortSignal;knownMessageIds?:readonly string[]};
 const groupAcknowledged = new WeakMap<WebSocket, Set<string>>();
 const TIMEOUT=10000;
 const GROUP_ACK_TIMEOUT=4000;
@@ -59,13 +60,19 @@ async function request<T>(event:string,payload:object,interpret:(frame:WebSocket
     session.addEventListener('abort',abort,{once:true});
     options.signal?.addEventListener('abort',abort,{once:true});
     if(options.signal?.aborted||session.aborted){abort();return}
-    try{sent=true;websocketService.send(event,payload)}catch(e){fail(e instanceof Error?e:new Error('Không gửi được yêu cầu.'))}
+    try{
+      // A queued send/join can race with a newly verified disband during reconnect.
+      const target=payload as {name?:string;to?:string};
+      if(event==='SEND_CHAT'||event==='JOIN_ROOM')assertSoftRoomActive(getAuthenticatedUsername(),(event==='SEND_CHAT'?target.to:target.name)??'');
+      sent=true;websocketService.send(event,payload)
+    }catch(e){fail(e instanceof Error?e:new Error('Không gửi được yêu cầu.'))}
   });
 }
 export async function joinRoom(rawName:string,options:Options={}):Promise<RoomDetails>{
   const name=normalizeRoomName(rawName);
+  assertSoftRoomActive(getAuthenticatedUsername(),name);
   const session=currentSessionSignal();
-  return enqueueAuthenticatedRequest(()=>request('JOIN_ROOM',{name},frame=>{
+  return enqueueAuthenticatedRequest(()=>{assertSoftRoomActive(getAuthenticatedUsername(),name);return request('JOIN_ROOM',{name},frame=>{
     const result=parseJoinRoomResponse(frame);if(!result)return null;
     if(result.status==='error'){
       if(frame.status==='success'&&isSparseRoomSuccess(frame.data,name)){
@@ -77,7 +84,7 @@ export async function joinRoom(rawName:string,options:Options={}):Promise<RoomDe
     }
     if(!sameRoomName(result.room.name,name))return null;
     recordRoomMutationAck(result.room.name,session);return result.room;
-  },options)).catch(error=>{
+  },options);}).catch(error=>{
     if(error instanceof IncompleteRoomSuccess)return verifyRoomMembership(name,session,options.signal);
     throw error;
   });
@@ -101,6 +108,7 @@ export async function leaveRoom(rawName:string,options:Options={}):Promise<void>
 /** Lịch sử cá nhân và nhóm chia sẻ đúng một hàng đợi vì server dùng cùng event. */
 export async function getRoomHistory(rawName:string,page=1,options:Options={}):Promise<{room:RoomHistoryDetails;messages:ChatMessage[];membersError?:string;serverConfirmed:boolean}>{
   const name=normalizeRoomName(rawName);
+  assertSoftRoomActive(getAuthenticatedUsername(),name);
   makeRoomHistoryRequest(name,page); // Kiểm tra số trang trước khi gửi.
   const session=currentSessionSignal();
   const controller=new AbortController();
@@ -122,7 +130,19 @@ export async function getRoomHistory(rawName:string,page=1,options:Options={}):P
       throw new RoomHistoryReadError(result);}
     const user=getAuthenticatedUsername();
     if(frame.status==='success' && user){
+      assertSoftRoomActive(user,name);
       const verified=confirmedRoomMemberNames(result.room.user,result.room.reportedOwner,true).some(member=>member.toLowerCase()===user.trim().toLowerCase());
+      const tombstone=verifiedSoftDisband(result.room.name,result.room.reportedOwner, true,result.messages);
+      if(tombstone){rememberSoftDisband({user,room:result.room.name,...tombstone,member:verified});throw new SoftDisbandedError();}
+      // Older pages matter if an older client kept writing after disband. Bound the
+      // extra reads to avoid unbounded history scans on the shared teacher API.
+      if(page===1&&options.scanDisbandHistory&&result.messages.length>=50){
+        for(let older=2;older<=10;older++){
+          const prior=await getRoomHistory(name,older,{...options,scanDisbandHistory:false});
+          assertCurrentSession(session);assertSoftRoomActive(user,name);
+          if(prior.messages.length<50)break;
+        }
+      }
       if(verified)confirmRoomAccess(result.room.name,session);
       else markRoomAccessUnverified(name,session);
     }
@@ -134,10 +154,14 @@ export async function getRoomHistory(rawName:string,page=1,options:Options={}):P
   }
 }
 export async function sendRoomMessage(rawName:string,content:string,options:Options={}):Promise<ChatMessage>{
+  if(parseSoftDisband(content))throw new Error('Chỉ dùng chức năng giải tán nhóm để gửi sự kiện hệ thống.');
+  return sendRoomMessageInternal(rawName,content,options);
+}
+async function sendRoomMessageInternal(rawName:string,content:string,options:Options={}):Promise<ChatMessage>{
   const name=canonicalRoomName(normalizeRoomName(rawName));
   const payload=makeRoomMessageRequest(name,content).data.data;
   const session=currentSessionSignal();
-  return enqueueChatSend(()=>{assertCurrentSession(session);if(roomAccessDenied(name))throw new Error('Máy chủ xác nhận bạn chưa là thành viên. Hãy tham gia nhóm lại.');if(roomAccessUnverified(name))throw new Error('Chưa xác minh quyền thành viên nhóm. Hãy làm mới thông tin nhóm.');return request('SEND_CHAT',payload,frame=>{
+  return enqueueChatSend(()=>{assertCurrentSession(session);assertSoftRoomActive(getAuthenticatedUsername(),name);if(roomAccessDenied(name))throw new Error('Máy chủ xác nhận bạn chưa là thành viên. Hãy tham gia nhóm lại.');if(roomAccessUnverified(name))throw new Error('Chưa xác minh quyền thành viên nhóm. Hãy làm mới thông tin nhóm.');return request('SEND_CHAT',payload,frame=>{
     if(frame.status==='error') {
       const outer=frame.data as {type?:unknown;to?:unknown;name?:unknown;data?:{type?:unknown;to?:unknown;name?:unknown}}|null;
       const row=outer?.data??outer;
@@ -176,4 +200,36 @@ export async function disbandRoom(rawName:string,eventName:string|undefined,opti
   await enqueueAuthenticatedRequest(()=>request(event,{name:result.room.name,requestId},frame=>parseDisbandAck(frame,event,result.room.name,requestId),options));
   assertCurrentSession(session);
   cancelRoomHistory(result.room.name);
+}
+
+// Default fallback when the teacher's actual delete endpoint is unavailable.
+// Never use OUT_ROOM. A send ACK alone does not prove durable storage.
+const softPending=new Map<string,{session:AbortSignal;task:Promise<void>}>();
+export function softDisbandRoom(rawName:string,options:Options={}):Promise<void>{
+  const name=normalizeRoomName(rawName),session=currentSessionSignal(),key=name.toLowerCase();
+  const pending=softPending.get(key);if(pending?.session===session)return pending.task;
+  const task=(async()=>{
+    const user=getAuthenticatedUsername();if(!user)throw new Error('Cần đăng nhập trước khi giải tán nhóm.');
+    if(isSoftDisbanded(user,name))return;
+    let result;
+    try{result=await getRoomHistory(name,1,{...options,scanDisbandHistory:true,fallbackOnTimeout:false,fallbackOnMalformed:false});}
+    catch(error){if(error instanceof SoftDisbandedError&&isSoftDisbanded(user,name))return;throw error;}
+    assertCurrentSession(session);
+    const owner=result.room.reportedOwner;
+    if(!result.serverConfirmed||!owner||!sameRoomName(user,owner))throw new Error('Chỉ trưởng nhóm đã xác minh mới được giải tán nhóm.');
+    const content=makeSoftDisbandContent(result.room.name);
+    try{await sendRoomMessageInternal(result.room.name,content,options);}
+    catch(error){if(!(error instanceof UnconfirmedSendError))throw error;}
+    // Read only; no automatic retransmission after an uncertain ACK.
+    for(let attempt=0;attempt<3;attempt++){
+      assertCurrentSession(session);
+      if(isSoftDisbanded(user,name))return;
+      try{await getRoomHistory(result.room.name,1,{...options,scanDisbandHistory:false,fallbackOnTimeout:false,fallbackOnMalformed:false});}
+      catch(error){if(error instanceof SoftDisbandedError&&isSoftDisbanded(user,name))return;throw error;}
+    }
+    throw new Error('Chưa xác nhận sự kiện giải tán trong lịch sử máy chủ. Hãy làm mới nhóm trước khi thử lại.');
+  })();
+  softPending.set(key,{session,task});
+  void task.finally(()=>{if(softPending.get(key)?.task===task)softPending.delete(key);}).catch(()=>{});
+  return task;
 }

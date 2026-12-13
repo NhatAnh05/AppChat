@@ -1,3 +1,4 @@
+import { assertSoftRoomActive } from './softGroupDisband.ts';
 import { getAuthenticatedUsername } from './loginService.ts';
 import { confirmRoomAccess, roomAccessDenied, roomAccessVersion } from './roomAccessState.ts';
 import { assertCurrentSession } from './sessionScope.ts';
@@ -34,7 +35,7 @@ export async function verifyRoomMembership(name:string,session:AbortSignal,signa
   const version=roomAccessVersion(name);
   let result;
   try {
-    result=await getRoomHistory(name,1,{signal,fallbackOnTimeout:false,fallbackOnMalformed:false});
+    result=await getRoomHistory(name,1,{signal,scanDisbandHistory:true,fallbackOnTimeout:false,fallbackOnMalformed:false});
   } catch(error) {
     // Only a denial received during this exact read may authorize a JOIN.
     // A stale denial from an earlier refresh must not trigger a duplicate mutation.
@@ -77,6 +78,7 @@ export function recordRoomMutationAck(name:string,session:AbortSignal):void{
 export function performVerifiedRoomMembership(mode:'group'|'join',name:string,session:AbortSignal,listedName?:string):Promise<CreatedRoom> {
   assertCurrentSession(session);
   const target=listedName??name;
+  assertSoftRoomActive(getAuthenticatedUsername(),target);
   const key=target.trim().toLowerCase();
   const pending=pendingMembership.get(key);
   if(pending?.session===session)return pending.promise;
@@ -96,6 +98,7 @@ export function performVerifiedRoomMembership(mode:'group'|'join',name:string,se
     assertCurrentSession(session);
     const ack=mode==='group' ? await (await import('./createRoomService.ts')).createRoom(name)
       : await (await import('./roomChatService.ts')).joinRoom(target);
+    assertSoftRoomActive(getAuthenticatedUsername(),ack.name);
     recordRoomMutationAck(ack.name,session);
     assertCurrentSession(session);
     if(ack.membershipVerifiedByHistory)return ack;
