@@ -280,7 +280,11 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         const activeId=visibleForRead.current;
         const focused=conversationIsFocused(document.visibilityState,document.hasFocus());
         const visible=activeId?.trim().toLowerCase()===message.chatId.trim().toLowerCase()&&focused;
-        if(notice&&(!visible||notice.kind==='reaction'))addNotice(currentUserId,notice,!!customRef.current[message.chatId]?.muted);
+        const muted=!!customRef.current[message.chatId]?.muted;
+        if(notice&&(!visible||notice.kind==='reaction')){
+            addNotice(currentUserId,notice,muted);
+            if(!muted&&!visible&&document.visibilityState==='visible')setGroupNotice(notice.title);
+        }
         if(!isUserMessage(message))return;
         setUnreadLedger(previous => recordIncomingMessage(previous, message, currentUserId,
             activeId, focused));
@@ -524,8 +528,11 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             if(roomAccessDenied(group.id)||roomAccessUnverified(group.id))continue;
             const snapshot=historyByChat[roomChatId(group.id)];
             if(!snapshot)continue;
-            for(const name of membershipEvents.observe(group.id,currentUserId,snapshot))
+            const joinedNames=membershipEvents.observe(group.id,currentUserId,snapshot);
+            for(const name of joinedNames)
                 addMembershipNotice(currentUserId,`${name} được máy chủ xác nhận là thành viên mới trong nhóm “${group.name}”.`,roomChatId(group.id));
+            if(joinedNames.length && document.visibilityState==='visible')
+                setGroupNotice(`${joinedNames.join(', ')} đã tham gia nhóm “${group.name}”.`);
         }
         const eligible=groups.filter(g=>!roomAccessDenied(g.id)&&!roomAccessUnverified(g.id));
         for(const entry of roomBuffer.drain(eligible.map(g=>g.id),Date.now(),data=>{const group=eligible.find(g=>sameGroupName(g.id,data.to));return !!group&&canReceiveGroupMessage(historyByChat[roomChatId(group.id)],currentUserId,data.name);})){
@@ -1006,7 +1013,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 </section>
             </>}
             {groupNotice && <div className="lyra-group-notification lyra-group-toast" role="status" aria-live="polite">
-                <i className="bi bi-check-circle-fill" aria-hidden="true"/><span>{groupNotice}</span>
+                <i className="bi bi-bell-fill" aria-hidden="true"/><span>{groupNotice}</span>
                 <button type="button" aria-label="Đóng thông báo nhóm" onClick={() => setGroupNotice('')}>×</button>
             </div>}
             {composeOpen && <div className="lyra-modal-backdrop" onMouseDown={(e) => {if (e.target === e.currentTarget && !composeBusy) setComposeOpen(false);}}>
