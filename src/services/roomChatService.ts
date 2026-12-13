@@ -123,8 +123,8 @@ export async function getRoomHistory(rawName:string,page=1,options:Options={}):P
     const user=getAuthenticatedUsername();
     if(frame.status==='success' && user){
       const verified=confirmedRoomMemberNames(result.room.user,result.room.reportedOwner,true).some(member=>member.toLowerCase()===user.trim().toLowerCase());
-      if(verified&&!roomAccessDenied(name))confirmRoomAccess(result.room.name,session);
-      else if(!verified)markRoomAccessUnverified(name,session);
+      if(verified)confirmRoomAccess(result.room.name,session);
+      else markRoomAccessUnverified(name,session);
     }
     websocketService.diagnostic('GET_ROOM_CHAT_MES',result.membersError?'room-history-members':'room-history-ok');
     return {room:result.room,messages:result.messages,membersError:result.membersError,serverConfirmed:frame.status==='success'};
