@@ -1,3 +1,4 @@
+import { mediaTransmissionId } from './mediaTransmission.ts';
 import type { ChatMessage } from '../types/chat';
 import { parseChatTime } from '../utils/chatTime.ts';
 import { parseInteraction } from './messageInteractions.ts';
@@ -36,7 +37,8 @@ export function messageKeys(message: ChatMessage): string[] {
   const createdAt = message.createdAt.trim();
   const contentFingerprint = hash(`${message.content.length}|${message.content}`);
   const bodyKey = `${chat}|${sender}|${createdAt}|${contentFingerprint}`;
-  return [bodyKey, ...(message.id ? [`${chat}|id|${message.id}`] : [])];
+  const mediaId=mediaTransmissionId(message.content);
+  return [bodyKey, ...(message.id ? [`${chat}|id|${message.id}`] : []), ...(mediaId?[`${chat}|media|${sender}|${mediaId}|${contentFingerprint}`]:[])];
 }
 
 export function readUnreadLedger(account: string, storage?: Pick<Storage, 'getItem'>): UnreadLedger {

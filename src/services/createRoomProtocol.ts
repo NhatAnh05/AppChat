@@ -16,11 +16,12 @@ export type CreateRoomResponse =
   | { status: 'error'; message: string };
 
 /** Frontend guardrail, not a claimed server-side length restriction. */
+export const MAX_ROOM_NAME_LENGTH = 80;
 export function normalizeRoomName(name: string): string {
   const normalized = name.trim();
   if (!normalized) throw new Error(name.length ? 'Vui lòng nhập tên nhóm không chỉ chứa khoảng trắng.' : 'Vui lòng nhập tên nhóm.');
-  if (normalized.length > 80) throw new Error('Tên nhóm không được vượt quá 80 ký tự.');
-  if (Array.from(normalized).some(char => { const code = char.charCodeAt(0); return code <= 31 || code === 127; })) throw new Error('Tên nhóm chứa ký tự không hợp lệ.');
+  if (Array.from(normalized).length > MAX_ROOM_NAME_LENGTH) throw new Error(`Tên nhóm không được vượt quá ${MAX_ROOM_NAME_LENGTH} ký tự.`);
+  if (/[\u0000-\u001F\u007F-\u009F\u2028\u2029]/u.test(normalized)) throw new Error('Tên nhóm chứa ký tự không hợp lệ: không dùng ký tự điều khiển hoặc xuống dòng.');
   return normalized;
 }
 

@@ -1,3 +1,4 @@
+import { stampMediaTransmission } from '../services/mediaTransmission.ts';
 import {parsePeerUrl,isInlineUrl} from '../services/hybridMediaProtocol.ts';
 import MediaViewer from "./MediaViewer";
 import MediaAttachment from "./MediaAttachment";
@@ -282,9 +283,10 @@ export default function MessageList({ clearedAt,chatId, currentUserId, username,
     const session = workspaceSession;
     if (!isCurrentSession(session)) return;
     try {
-      for (const content of contents) {
+      for (const original of contents) {
         assertCurrentSession(session);
-        if (!content) continue;
+        if (!original) continue;
+        const content=stampMediaTransmission(original);
         if (target.kind === 'group') {
           const confirmed = await sendRoomMessage(target.name, content, {knownMessageIds:messages.filter(m=>m.chatId===roomChatId(target.name)).map(m=>m.id)});
           assertCurrentSession(session);

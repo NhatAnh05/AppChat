@@ -1,3 +1,5 @@
+import { mediaTransmissionId } from './mediaTransmission.ts';
+import { decodeChatContent } from './chatContentCodec.ts';
 import { clientId } from '../utils/clientId.ts';
 /** Chuẩn hóa dữ liệu chat trả về từ API của giảng viên. Không tự suy đoán ACK. */
 export interface ServerChatMessage {
@@ -83,8 +85,9 @@ export function parseSendAcknowledgement(input: unknown): ServerChatMessage | nu
  * wire tuple; two indistinguishable events can only be resolved by server history. */
 export function realtimeMessageId(row:ServerChatMessage):string {
   if((typeof row.id==='string'&&row.id.trim())||(typeof row.id==='number'&&Number.isSafeInteger(row.id)))return String(row.id);
-  if(!row.createAt?.trim())return `live:${clientId()}`;
-  const tuple=JSON.stringify([row.type,row.name.trim().toLowerCase(),row.to.trim().toLowerCase(),row.createAt,row.mes]);
+  const token=mediaTransmissionId(decodeChatContent(row.mes));
+  if(!token&&!row.createAt?.trim())return `live:${clientId()}`;
+  const tuple=JSON.stringify([row.type,row.name.trim().toLowerCase(),row.to.trim().toLowerCase(),token??row.createAt,row.mes]);
   let hash=14695981039346656037n;
   for(let i=0;i<tuple.length;i++)hash=BigInt.asUintN(64,(hash^BigInt(tuple.charCodeAt(i)))*1099511628211n);
   return `live:wire:${hash.toString(16)}`;

@@ -8,6 +8,9 @@ export function verifiedGroupNames(snapshot?:GroupSnapshot):string[] {
   if(!snapshot || snapshot.error)return [];
   return confirmedRoomMemberNames(snapshot.roomMembers,snapshot.roomOwner??snapshot.roomReportedOwner,snapshot.roomServerConfirmed===true);
 }
+export function hasVerifiedGroupMembership(snapshot:GroupSnapshot|undefined,user:string):boolean {
+  return verifiedGroupNames(snapshot).some(name=>sameChatUser(name,user));
+}
 export function canReceiveGroupMessage(snapshot:GroupSnapshot|undefined,receiver:string,sender:string):boolean {
   const names=verifiedGroupNames(snapshot);
   return names.some(n=>sameChatUser(n,receiver))&&names.some(n=>sameChatUser(n,sender));

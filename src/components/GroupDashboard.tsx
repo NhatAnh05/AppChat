@@ -1,5 +1,5 @@
 import { roomAccessDenied, roomAccessUnverified } from '../services/roomAccessState.ts';
-import { verifiedGroupRole, matchesGroupFilter, type GroupFilter } from '../services/groupMembershipEvents.ts';
+import { verifiedGroupRole, hasVerifiedGroupMembership, matchesGroupFilter, type GroupFilter } from '../services/groupMembershipEvents.ts';
 import { useMemo, useState } from 'react';
 import { groupDisplayName, type GroupAliases } from '../services/groupLocalPreferences.ts';
 import { makeRoomInviteCode, makeRoomInviteLink } from "../services/groupInvitation.ts";
@@ -53,7 +53,7 @@ export function GroupDashboard({
   const [feedback, setFeedback] = useState<{ text: string; type: 'error' | 'success' } | null>(null);
 
   const visibleGroups = useMemo(
-    () => groups.filter(g=>matchesGroupFilter((roomAccessDenied(g.name)||roomAccessUnverified(g.name)?'unknown':verifiedGroupRole(historyByChat[roomChatId(g.name)],currentUserId)),groupFilter)&&[g.name,groupDisplayName(groupAliases,g.id)].some(name=>normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword)))).sort((a,b)=>groupDisplayName(groupAliases,a.id).localeCompare(groupDisplayName(groupAliases,b.id),'vi')*(ascending?1:-1)),
+    () => groups.filter(g=>!roomAccessDenied(g.name)&&!roomAccessUnverified(g.name)&&hasVerifiedGroupMembership(historyByChat[roomChatId(g.name)],currentUserId)&&matchesGroupFilter((roomAccessDenied(g.name)||roomAccessUnverified(g.name)?'unknown':verifiedGroupRole(historyByChat[roomChatId(g.name)],currentUserId)),groupFilter)&&[g.name,groupDisplayName(groupAliases,g.id)].some(name=>normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword)))).sort((a,b)=>groupDisplayName(groupAliases,a.id).localeCompare(groupDisplayName(groupAliases,b.id),'vi')*(ascending?1:-1)),
     [groups, groupAliases, keyword, ascending,historyByChat,currentUserId,groupFilter],
   );
 
@@ -103,7 +103,7 @@ export function GroupDashboard({
         </button>
       </div>
 
-      <div className="chat-filters" role="group" aria-label="Phân loại nhóm">{([['all','Tất cả'],['owner','Nhóm của tôi'],['non_owner','Nhóm đã tham gia']] as const).map(([id,label])=><button type="button" key={id} className={groupFilter===id?'active':''} aria-pressed={groupFilter===id} onClick={()=>onGroupFilterChange(id)}>{label} ({groups.filter(g=>matchesGroupFilter((roomAccessDenied(g.name)||roomAccessUnverified(g.name)?'unknown':verifiedGroupRole(historyByChat[roomChatId(g.name)],currentUserId)),id)).length})</button>)}</div>
+      <div className="chat-filters" role="group" aria-label="Phân loại nhóm">{([['all','Tất cả'],['owner','Nhóm của tôi'],['non_owner','Nhóm đã tham gia']] as const).map(([id,label])=><button type="button" key={id} className={groupFilter===id?'active':''} aria-pressed={groupFilter===id} onClick={()=>onGroupFilterChange(id)}>{label} ({groups.filter(g=>!roomAccessDenied(g.name)&&!roomAccessUnverified(g.name)&&hasVerifiedGroupMembership(historyByChat[roomChatId(g.name)],currentUserId)&&matchesGroupFilter((roomAccessDenied(g.name)||roomAccessUnverified(g.name)?'unknown':verifiedGroupRole(historyByChat[roomChatId(g.name)],currentUserId)),id)).length})</button>)}</div>
       <div className="lyra-groups-toolbar">
         <label className="lyra-groups-search">
           <i className="bi bi-search" />

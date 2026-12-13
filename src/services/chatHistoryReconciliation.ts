@@ -1,3 +1,4 @@
+import { legacyCloudMedia, mediaTransmissionKey, sameMediaTransmission } from './mediaTransmission.ts';
 import type { ChatMessage } from '../types/chat.ts';
 import { parseChatTime } from '../utils/chatTime.ts';
 import { sameChatUser } from './serverMessage.ts';
@@ -23,11 +24,33 @@ export function mergeChatHistory(previous: ChatMessage[], page: ChatMessage[]): 
     stable.set(m.id, {...m,...(old && old.historyPage===undefined?{historyPage:undefined}:{}),...(old?.sendStatus==='confirmed'?{sendStatus:'confirmed' as const}:{}),
       ...(old?.orderAt || (old && old.createdAt!==m.createdAt)?{orderAt:old.orderAt??old.createdAt}:{}),...(old?.displayId?{displayId:old.displayId}:{}),...(old?.reconciledLiveId?{reconciledLiveId:old.reconciledLiveId}:{})});
   }
+  // A stamped send can be reported under two server IDs by different adapters.
+  // Preserve the first authoritative row, preferring a history row over a live echo.
+  const transmissions=new Map<string,ChatMessage>();
+  for(const row of stable.values()){
+    const key=mediaTransmissionKey(row);if(!key)continue;
+    const old=transmissions.get(key);if(!old){transmissions.set(key,row);continue;}
+    const preferNew=old.historyPage===undefined&&row.historyPage!==undefined;
+    const keep=preferNew?row:old, drop=preferNew?old:row;
+    stable.delete(drop.id);
+    const merged={...keep,...(drop.sendStatus==='confirmed'?{sendStatus:'confirmed' as const}:{}),...(drop.displayId&&!keep.displayId?{displayId:drop.displayId}:{}),...(drop.reconciledLiveId&&!keep.reconciledLiveId?{reconciledLiveId:drop.reconciledLiveId}:{})};
+    stable.set(keep.id,merged);transmissions.set(key,merged);
+  }
   const reconciledIds=new Set([...stable.values()].map(m=>m.reconciledLiveId).filter(Boolean));
   const pending = [...new Map([...previous,...page].filter(m=>provisional(m)&&!reconciledIds.has(m.id)).map(m=>[m.id,m])).values()];
   const rows=[...stable.values()];
-  const temporary = pending.filter(m=>/^(live|ack):/.test(m.id));
-  const matches = (m:ChatMessage,row:ChatMessage) => !row.reconciledLiveId && sameMessage(m,row, fresh.has(row.id) || (m.id.startsWith('ack:') && m.knownServerIds && !m.knownServerIds.includes(row.id)) ? 2000 : 0);
+  const replayed=new Set<string>();
+  const temporary:ChatMessage[]=[];
+  for(const m of pending.filter(m=>/^(live|ack):/.test(m.id))){
+    // For stamped sends, one token is one send. For legacy Cloudinary only
+    // collapse close provisional replays, not separate stored history IDs.
+    const duplicate=temporary.find(other=>sameMediaTransmission(m,other)||
+      (m.id.startsWith('live:')&&other.id.startsWith('live:')&&legacyCloudMedia(m.content)&&sameMessage(m,other,30_000)));
+    if(duplicate){replayed.add(m.id);if(m.sendStatus==='confirmed'&&duplicate.sendStatus!=='confirmed'){replayed.delete(m.id);replayed.add(duplicate.id);temporary[temporary.indexOf(duplicate)]=m;}continue;}
+    temporary.push(m);
+  }
+  const matches = (m:ChatMessage,row:ChatMessage) => sameMediaTransmission(m,row)||(m.id.startsWith('live:')&&legacyCloudMedia(m.content)&&sameMessage(m,row,30_000))||(!row.reconciledLiveId && sameMessage(m,row,
+    fresh.has(row.id) || (m.id.startsWith('ack:') && m.knownServerIds && !m.knownServerIds.includes(row.id)) ? 2000 : 0));
   const used = new Set<string>();
   const visited = new Set<string>();
   for (const start of temporary) {
@@ -47,10 +70,10 @@ export function mergeChatHistory(previous: ChatMessage[], page: ChatMessage[]): 
     });
   }
   // Local sends never get confirmed by history. Link only a single previously
-  // unknown, close-in-time server row to a single unconfirmed send. Do not link
-  // failed or pending sends, old known IDs, or ambiguous equal-message batches.
-  const locals=pending.filter(m=>m.id.startsWith('local:')&&m.sendStatus==='unconfirmed'&&Array.isArray(m.knownServerIds));
-  const eligible=(m:ChatMessage,row:ChatMessage)=>row.sendStatus!=='confirmed'&&!row.reconciledLiveId?.startsWith('ack:')&&!m.knownServerIds?.includes(row.id)&&sameMessage(m,row);
+  // unknown, close-in-time server row to a single unconfirmed send. A stamped
+  // pending media send may also be linked for display; never invent an ACK.
+  const locals=pending.filter(m=>m.id.startsWith('local:')&&(m.sendStatus==='unconfirmed'||(m.sendStatus==='pending'&&!!mediaTransmissionKey(m)))&&Array.isArray(m.knownServerIds));
+  const eligible=(m:ChatMessage,row:ChatMessage)=>!m.knownServerIds?.includes(row.id)&&(sameMediaTransmission(m,row)||(row.sendStatus!=='confirmed'&&!row.reconciledLiveId?.startsWith('ack:')&&sameMessage(m,row,legacyCloudMedia(m.content)?30_000:2000)));
   const links=new Map<string,string>();
   for(const local of locals){
     const candidates=[...stable.values()].filter(row=>eligible(local,row));
@@ -59,15 +82,15 @@ export function mergeChatHistory(previous: ChatMessage[], page: ChatMessage[]): 
     if(locals.filter(other=>eligible(other,row)).length!==1)continue;
     links.set(local.id,row.id);
   }
-  return [...stable.values(),...pending.filter(m=>!used.has(m.id)&&!(m.backupOriginalId&&stable.has(m.backupOriginalId))).map(m=>m.id.startsWith('local:')?{...m,historyMatchId:links.get(m.id)}:m)];
+  return [...stable.values(),...pending.filter(m=>!used.has(m.id)&&!replayed.has(m.id)&&!(m.backupOriginalId&&stable.has(m.backupOriginalId))).map(m=>m.id.startsWith('local:')?{...m,historyMatchId:links.get(m.id)}:m)];
 }
 
 /** Render one bubble for a linked send, but explicitly report that its ACK is missing. */
 export function historyDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   const stableIds=new Set(messages.filter(m=>!provisional(m)).map(m=>m.id));
-  const linked=new Map(messages.filter(m=>m.sendStatus==='unconfirmed'&&m.historyMatchId&&stableIds.has(m.historyMatchId)).map(m=>[m.historyMatchId!,m]));
-  return messages.filter(m=>!(m.sendStatus==='unconfirmed'&&m.historyMatchId&&stableIds.has(m.historyMatchId)))
-    .map(m=>{const local=linked.get(m.id);return local?{...m,sendStatus:'unconfirmed' as const,historyMatchId:m.id,displayId:local.displayId??local.id,orderAt:local.orderAt??local.createdAt}:m;});
+  const linked=new Map(messages.filter(m=>(m.sendStatus==='unconfirmed'||m.sendStatus==='pending')&&m.historyMatchId&&stableIds.has(m.historyMatchId)).map(m=>[m.historyMatchId!,m]));
+  return messages.filter(m=>!((m.sendStatus==='unconfirmed'||m.sendStatus==='pending')&&m.historyMatchId&&stableIds.has(m.historyMatchId)))
+    .map(m=>{const local=linked.get(m.id);return local?{...m,sendStatus:local.sendStatus,historyMatchId:m.id,displayId:local.displayId??local.id,orderAt:local.orderAt??local.createdAt}:m;});
 }
 
 /** The banner is tied to the exact attempted send, not any other matching text. */

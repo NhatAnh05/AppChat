@@ -154,6 +154,18 @@ const messagesSlice = createSlice({
       state.messages = state.messages.filter(message => message.chatId !== action.payload);
       delete state.historyByChat[action.payload];
     },
+    invalidateRoomMembership: (state, action:PayloadAction<string>) => {
+      const history=state.historyByChat[action.payload];
+      if(!history)return;
+      history.roomServerConfirmed=false;
+      history.roomMembers=undefined;
+      history.roomOwner=undefined;
+      history.roomReportedOwner=undefined;
+      history.roomMembersError='Chưa xác minh được quyền thành viên từ máy chủ.';
+      history.requestId=undefined;
+      history.loading=false;
+      history.loadedPages=[];
+    },
     invalidateHistory: (state) => {
       for (const history of Object.values(state.historyByChat)) { history.loadedPages = []; history.roomOwner = undefined; history.roomReportedOwner = undefined; history.roomServerConfirmed = false; }
     },
@@ -265,5 +277,5 @@ const messagesSlice = createSlice({
   },
 });
 
-export const { seedRoomSnapshot, resetMessages, addMessage, replaceMessage, setMessageStatus, removeMessage, clearConversationMessages, deleteMessage, importLocalMessages, invalidateHistory } = messagesSlice.actions;
+export const { seedRoomSnapshot, resetMessages, addMessage, replaceMessage, setMessageStatus, removeMessage, clearConversationMessages, deleteMessage, importLocalMessages, invalidateHistory, invalidateRoomMembership } = messagesSlice.actions;
 export default messagesSlice.reducer;

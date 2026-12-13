@@ -31,6 +31,26 @@ export function normalizeGroupSearch(keyword: string): string {
     .toLocaleLowerCase('vi');
 }
 
+/** Search names returned by GET_USER_LIST. This is not a global group directory. */
+export function matchingGroupNames(
+  names: readonly string[],
+  keyword: string,
+  alreadyListed: readonly string[] = [],
+  limit = 20,
+): string[] {
+  const search = normalizeGroupSearch(keyword);
+  if (!search) return [];
+  const existing = new Set(alreadyListed.map(name => normalizeGroupSearch(name)));
+  const matches = new Map<string, string>();
+  for (const name of names) {
+    const normalized = normalizeGroupSearch(name);
+    if (!normalized || !normalized.includes(search) || existing.has(normalized) || matches.has(normalized)) continue;
+    matches.set(normalized, name.trim());
+    if (matches.size >= limit) break;
+  }
+  return [...matches.values()];
+}
+
 export function filterAndSortGroups(
   groups: readonly ContactEntry[],
   keyword: string,

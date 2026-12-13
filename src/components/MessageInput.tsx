@@ -1,3 +1,4 @@
+import { stampMediaTransmission } from '../services/mediaTransmission.ts';
 import { clientId } from "../utils/clientId.ts";
 import { verifiedMediaRoomMembers } from '../services/groupMediaRoster.ts';
 import { groupPoll, groupAnnouncement } from '../services/groupContent.ts';
@@ -125,8 +126,9 @@ export default function MessageInput({ quickEmoji="👍",chatId, currentUserId, 
   const sendContent = async (value: string, clearInput = false, session = workspaceSession) => {
     assertCurrentSession(session);
     if(isGroup&&!groupAccessVerified)throw new Error("Chưa xác minh được quyền thành viên nhóm. Hãy làm mới nhóm trước khi gửi.");
-    const trimmedContent = value.trim();
+    const trimmedContent = stampMediaTransmission(value.trim());
     if (!trimmedContent) return;
+    if (encodeChatContent(trimmedContent).length>10000) throw new Error("Tin nhắn vượt giới hạn 10000 ký tự API.");
     if (sendBusyRef.current) throw new Error("Đang gửi một tin nhắn khác, vui lòng thử lại.");
     const knownMessageIds = messages.filter(m => m.chatId === chatId).map(m => m.id);
     const sentAt = new Date().toISOString();

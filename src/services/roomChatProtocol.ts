@@ -157,7 +157,7 @@ export function parseRoomHistoryResponse(input:unknown, name:string):
   // Ownership metadata can be present even when the roster is incomplete.
   // Keep it separate from the stricter roster-verified owner.
   const reportedOwner=frame.status==='success' && typeof data.own==='string' && data.own.trim() ? data.own.trim() : undefined;
-  const owner=reportedOwner && user?.some(member=>member.name===reportedOwner) ? reportedOwner : undefined;
+  const owner=reportedOwner && user?.some(member=>member.name.trim().toLocaleLowerCase('vi')===reportedOwner.trim().toLocaleLowerCase('vi')) ? reportedOwner : undefined;
   const room:RoomHistoryDetails={name:data.name.trim(),chatMess:rows,...(user!==null?{user}:{}),...(owner?{owner}:{}),...(reportedOwner?{reportedOwner}:{})};
   const messages:ChatMessage[]=[];
   for(const item of room.chatMess){
