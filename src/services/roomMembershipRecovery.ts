@@ -9,6 +9,8 @@ import { rememberRoomHint } from './personalDirectory.ts';
  * manufacture roster/history or retry a mutation; read membership separately. */
 export class IncompleteRoomSuccess extends Error {}
 export class RoomMembershipUnverifiedError extends Error {}
+export class RoomMembershipAbsentError extends Error {}
+export class RoomMembershipDeniedError extends Error {}
 const record=(value:unknown):Record<string,unknown>|undefined=>value && typeof value==='object' && !Array.isArray(value)?value as Record<string,unknown>:undefined;
 export function isSparseRoomSuccess(data:unknown, name:string):boolean {
   const outer=record(data);
@@ -30,14 +32,34 @@ export async function verifyRoomMembership(name:string,session:AbortSignal,signa
   if(!user)throw new Error('Chưa xác thực tài khoản.');
   const {getRoomHistory}=await import('./roomChatService.ts');
   const version=roomAccessVersion(name);
-  const result=await getRoomHistory(name,1,{signal,fallbackOnTimeout:false,fallbackOnMalformed:false});
+  let result;
+  try {
+    result=await getRoomHistory(name,1,{signal,fallbackOnTimeout:false,fallbackOnMalformed:false});
+  } catch(error) {
+    // Only a denial received during this exact read may authorize a JOIN.
+    // A stale denial from an earlier refresh must not trigger a duplicate mutation.
+    if(roomAccessDenied(name) && roomAccessVersion(name)!==version) {
+      throw new RoomMembershipDeniedError(error instanceof Error?error.message:'Máy chủ từ chối quyền thành viên.');
+    }
+    throw error;
+  }
   assertCurrentSession(session);
   if(signal?.aborted || getAuthenticatedUsername()!==user)throw new Error('Phiên đăng nhập đã thay đổi.');
   const members=confirmedRoomMemberNames(result.room.user,result.room.reportedOwner,result.serverConfirmed);
-  if(!result.serverConfirmed || !members.some(member=>member.toLowerCase()===user.trim().toLowerCase()) || roomAccessVersion(name)!==version) {
-    // An incomplete roster is not an explicit server denial. Do not remove the
-    // room or erase its loaded history just because one account is omitted.
-    throw new RoomMembershipUnverifiedError('Máy chủ chưa xác nhận bạn là thành viên trong danh sách thành viên nhóm hoặc chủ phòng. Không thể báo tham gia thành công.');
+  const isReportedOwner=typeof result.room.reportedOwner==='string' &&
+    result.room.reportedOwner.trim().toLocaleLowerCase('vi')===user.trim().toLocaleLowerCase('vi');
+  if(!result.serverConfirmed || roomAccessVersion(name)!==version ||
+    (!isReportedOwner && (result.room.user===undefined || result.membersError))) {
+    // Missing or malformed roster is unknown, not proof of absence. In this
+    // case a JOIN_ROOM mutation could duplicate an existing membership. An
+    // explicit own field is sufficient for the creator because the owner is
+    // the group's leader/member even on legacy rooms with no roster snapshot.
+    throw new RoomMembershipUnverifiedError('Máy chủ chưa xác nhận được danh sách thành viên đầy đủ để xác minh. Không gửi yêu cầu tham gia lần nữa.');
+  }
+  if(!members.some(member=>member.toLocaleLowerCase('vi')===user.trim().toLocaleLowerCase('vi'))) {
+    // A fresh, successful and structurally complete roster explicitly omits
+    // this account; this is the only history result that can authorize JOIN.
+    throw new RoomMembershipAbsentError('Máy chủ chưa xác nhận tài khoản hiện tại trong danh sách thành viên mới nhất.');
   }
   confirmRoomAccess(result.room.name,session);
   return {name:result.room.name,user:result.room.user??[],chatMess:result.room.chatMess,membershipVerifiedByHistory:true,owner:result.room.owner??result.room.reportedOwner,membersError:result.membersError};
@@ -65,8 +87,10 @@ export function performVerifiedRoomMembership(mode:'group'|'join',name:string,se
         // If the roster is incomplete, membership is unknown, not a negative authorization.
         // Never repeat a recently acknowledged mutation or one for a known room on that basis.
         const ack=recentAck.get(key);
-        if(ack?.session===session&&Date.now()-ack.at<60_000)throw new RoomMembershipUnverifiedError('Yêu cầu tham gia đã được gửi. Hãy làm mới danh sách nhóm; không gửi JOIN_ROOM lần nữa ngay lúc này.');
-        if(!roomAccessDenied(target)&&!(error instanceof RoomMembershipUnverifiedError && !listedName))throw error;
+        if(ack?.session===session&&Date.now()-ack.at<60_000)throw new RoomMembershipUnverifiedError('Yêu cầu tham gia đã được gửi nhưng máy chủ chưa xác nhận tài khoản. Hãy làm mới danh sách nhóm; không gửi JOIN_ROOM lần nữa ngay lúc này.');
+        // A successful but incomplete roster is not proof that the user is absent.
+        // Only an explicit backend membership denial may authorize a JOIN_ROOM call.
+        if(!(error instanceof RoomMembershipAbsentError) && !(error instanceof RoomMembershipDeniedError))throw error;
       }
     }
     assertCurrentSession(session);
