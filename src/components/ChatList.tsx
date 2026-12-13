@@ -1,5 +1,5 @@
 import type { GroupFilter } from "../services/groupMembershipEvents.ts";
-import { normalizeGroupSearch } from '../services/groupManagement.ts';
+import { normalizeGroupSearch, matchingGroupNames } from '../services/groupManagement.ts';
 import type {ChatCustomization,ChatCustomizations} from '../services/chatCustomization';
 import { useEffect, useMemo, useState } from "react";
 import type { Chat } from "../types/chat";
@@ -45,6 +45,11 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
           chats.filter((chat) =>
               (groupMode ? chat.kind === 'group' && (groupFilter === 'all' || groupRole?.(chat) === groupFilter) : (filter === "all" ? true : filter === "unread" ? Boolean(chat.unreadCount||chat.manuallyUnread) : (chat.kind ?? "people") === filter)) && [chat.name,chat.localAlias??chat.name].some(name=>groupMode?normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword)):name.toLowerCase().includes(keyword.toLowerCase()))
           ).sort((a,b)=>groupMode && groupSort ? a.name.localeCompare(b.name,"vi") : 0), [chats, keyword, filter, groupMode, groupFilter, groupRole, groupSort]
+  );
+
+  const matchedGroupNames = useMemo(
+      () => groupMode ? matchingGroupNames(groupSearchNames, keyword, chats.filter(chat => chat.kind === 'group').map(chat => chat.name)) : [],
+      [groupMode, groupSearchNames, keyword, chats],
   );
 
   // Kiểm tra username có tồn tại trong danh sách chat hay chưa.
@@ -203,9 +208,14 @@ export function ChatList({chats, selectedId, onSelect, query, onQueryChange, onS
                   </div>
               )}
 
-          {groupMode && keyword && <div className="search-result">
-            {groupSearchNames.filter(name=>normalizeGroupSearch(name).includes(normalizeGroupSearch(keyword))&&!chats.some(chat=>chat.kind==='group'&&chat.name.trim().toLowerCase()===name.trim().toLowerCase())).slice(0,20).map(name=><div key={name} className="list-empty"><strong>{name}</strong><button className="directory-filter" onClick={()=>onJoinSearch?.(name)}>Tham gia</button></div>)}
-            {filteredChats.length===0&&<div className="list-empty">Không tìm thấy trong nhóm của bạn.<button className="directory-filter" onClick={()=>onJoinSearch?.(keyword)}>Tham gia theo tên / mã mời</button></div>}
+          {groupMode && keyword && <div className="search-result" role="status" aria-live="polite">
+            <div className="search-result-label">
+              {filteredChats.length + matchedGroupNames.length > 0
+                ? `Tìm thấy ${filteredChats.length + matchedGroupNames.length} nhóm phù hợp trong danh sách đã tải.`
+                : `Không tìm thấy nhóm phù hợp với “${keyword}” trong danh sách đã tải.`}
+            </div>
+            {matchedGroupNames.map(name=><div key={name} className="list-empty"><strong>{name}</strong><button className="directory-filter" onClick={()=>onJoinSearch?.(name)}>Tham gia</button></div>)}
+            {filteredChats.length===0&&matchedGroupNames.length===0&&<div className="list-empty"><span>Danh sách máy chủ hiện không có kết quả. Bạn vẫn có thể thử tham gia nếu biết chính xác tên nhóm.</span><button className="directory-filter" onClick={()=>onJoinSearch?.(keyword)}>Thử tham gia theo tên</button></div>}
           </div>}
           {!groupMode && !keyword && filteredChats.length === 0 && (
               <div className="list-empty">

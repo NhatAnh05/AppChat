@@ -4,6 +4,7 @@ import {
   sameGroupName,
   makeGroupContact,
   normalizeGroupSearch,
+  matchingGroupNames,
   filterAndSortGroups,
   makeGroupShareText,
   readableGroupError,
@@ -29,6 +30,12 @@ test('Chuyển phòng đã xác nhận thành liên hệ nhóm có đúng ID, av
 test('Tìm nhóm theo tiếng Việt không dấu và chữ Đ', () => {
   assert.equal(normalizeGroupSearch('  Đồ Án '), 'do an');
   assert.equal(normalizeGroupSearch('NHÓM HỌC TẬP'), 'nhom hoc tap');
+});
+
+test('Tìm nhóm trong danh sách máy chủ, không dấu, loại nhóm đã tham gia và kết quả trùng', () => {
+  assert.deepEqual(matchingGroupNames(['Đồ Án 2026', 'Do an 2026', 'Nhóm A'], 'do an', ['Đồ Án 2026']), []);
+  assert.deepEqual(matchingGroupNames(['Đồ Án 2026', 'Do an 2026', 'Đồ Án 2026'], 'do an'), ['Đồ Án 2026']);
+  assert.deepEqual(matchingGroupNames(['Nhóm A'], '   '), []);
 });
 
 test('Lọc nhóm không dấu, không sửa danh sách Redux', () => {
