@@ -190,3 +190,13 @@ test('Abort after send quarantines the socket before another CREATE_ROOM',async(
   assert.equal((await second).name,'New');
   disconnectLoginSession();
 });
+
+
+test('Tên nhóm có giới hạn 80 ký tự và từ chối ký tự điều khiển, xuống dòng Unicode', async () => {
+  const { normalizeRoomName, MAX_ROOM_NAME_LENGTH } = await import('../src/services/createRoomProtocol.ts');
+  assert.equal(MAX_ROOM_NAME_LENGTH, 80);
+  assert.equal(Array.from(normalizeRoomName('😀'.repeat(80))).length, 80);
+  assert.throws(() => normalizeRoomName('😀'.repeat(81)), /80/);
+  assert.throws(() => normalizeRoomName('Tên\u0085nhóm'), /ký tự không hợp lệ/);
+  assert.throws(() => normalizeRoomName('Tên\u2028nhóm'), /ký tự không hợp lệ/);
+});
