@@ -49,11 +49,12 @@ import {setContactsError, setContactsLoading, setFriends, setGroups, addGroup, r
 import { seedRoomSnapshot, addMessage, fetchPeopleChatHistory, fetchRoomChatHistory, importLocalMessages, clearConversationMessages, invalidateRoomMembership } from "./features/messages/messagesSlice";
 import { websocketService, type ApiLogEntry, type WebSocketState } from "./services/websocket";
 import type { AppDispatch, RootState } from "./store/store";
-import type { Chat } from "./types/chat";
+import type { Chat, ChatMessage } from "./types/chat";
 import type { ContactEntry } from "./types/contact";
 import "./App.css";
 import { parseServerChatMessage, realtimeMessageId } from './services/serverMessage.ts';
 import { GroupRealtimeBuffer } from './services/groupRealtimeBuffer.ts';
+import { RoomHistoryHintQueue, roomBroadcastNeedsHistory, roomHistoryHint, newRoomHistoryRows } from './services/roomRealtimeHistory.ts';
 import { activityKey, reconnectHistoryPlan } from './services/reconnectHistoryPlan.ts';
 import { isHistoryUnsupported } from './services/chatHistoryTransport.ts';
 import { decodeChatContent } from "./services/chatContentCodec";
@@ -167,6 +168,8 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const deleteChat=(id:string)=>{if(!window.confirm('Xóa lịch sử hiển thị trên thiết bị này? Dữ liệu máy chủ không bị xóa.'))return;changeCustom(id,{clearedAt:Date.now(),pinned:false});setUnreadLedger(old=>markChatRead(old,id));markConversationNoticesRead(currentUserId,id);if(selectedChat?.id===id)setSelectedChat(null);};
     const [contactsInitialized, setContactsInitialized] = useState(false);
     const [roomBuffer] = useState(()=>new GroupRealtimeBuffer());
+    const [roomHistoryHints] = useState(()=>new RoomHistoryHintQueue());
+    useEffect(()=>{const clear=()=>roomHistoryHints.clear();session.addEventListener("abort",clear,{once:true});return()=>{session.removeEventListener("abort",clear);clear();};},[roomHistoryHints,session]);
     const [membershipEvents]=useState(()=>new GroupMembershipEvents());
     const memberRefreshTimes=useRef(new Map<string,number>());
     const disbandRefreshes=useRef(new Set<string>());
@@ -260,9 +263,57 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         };
     }, [visibleChatId,currentUserId]);
 
+    const notifyRoomMessage=useCallback((message:ChatMessage,before:ChatMessage[])=>{
+        const notice=messageNotice(currentUserId,message,before,true);
+        const activeId=visibleForRead.current;
+        const focused=conversationIsFocused(document.visibilityState,document.hasFocus());
+        const visible=activeId?.trim().toLowerCase()===message.chatId.trim().toLowerCase()&&focused;
+        const muted=!!customRef.current[message.chatId]?.muted;
+        if(notice&&(!visible||notice.kind==='reaction')){
+            addNotice(currentUserId,notice,muted);
+            if(!muted&&!visible&&document.visibilityState==='visible')setGroupNotice(notice.title);
+        }
+        if(!isUserMessage(message))return;
+        setUnreadLedger(previous=>recordIncomingMessage(previous,message,currentUserId,activeId,focused));
+    },[currentUserId]);
+
+    const queueRoomHistoryHint=useCallback((data:NonNullable<ReturnType<typeof parseServerChatMessage>>,group:ContactEntry,receivedAt=Date.now())=>{
+        const chatId=roomChatId(group.id);
+        const before=store.getState().messages.messages;
+        const known=new Set(before.filter(row=>row.chatId===chatId).map(row=>row.id));
+        const accessVersion=roomAccessVersion(group.id);
+        let successfulReads=0;
+        const active=()=>isCurrentSession(session)&&!roomAccessDenied(group.id)&&roomAccessVersion(group.id)===accessVersion&&store.getState().contacts.groups.some(g=>g.id===group.id);
+        roomHistoryHints.enqueue(group.id,roomHistoryHint(data,receivedAt),async (hints,isActive)=>{
+            if(!isActive()||!active())return 'stop';
+            if(!websocketService.isAuthenticated()||store.getState().messages.historyByChat[chatId]?.loading)return 'retry';
+            const result=await dispatch(fetchRoomChatHistory({username:group.id,chatId,page:1,force:true}));
+            if(!isActive()||!active())return 'stop';
+            if(!fetchRoomChatHistory.fulfilled.match(result))return 'retry';
+            successfulReads++;
+            const state=store.getState().messages;
+            if(roomAccessUnverified(group.id)||!hasVerifiedGroupMembership(state.historyByChat[chatId],currentUserId))return 'stop';
+            if(state.historyByChat[chatId]?.requestId!==result.meta.requestId)return 'retry';
+            const committedIds=new Set(result.payload.messages.map(row=>row.id));
+            const matched=newRoomHistoryRows(state.messages.filter(row=>committedIds.has(row.id)),chatId,known,hints);
+            for(const row of matched){
+                if(!canReceiveGroupMessage(state.historyByChat[chatId],currentUserId,row.senderId))continue;
+                const key=JSON.stringify([chatId.toLowerCase(),row.id]);
+                if(receivedGroupEvents.current.has(key))continue;
+                receivedGroupEvents.current.add(key);
+                if(receivedGroupEvents.current.size>5000)receivedGroupEvents.current.delete(receivedGroupEvents.current.values().next().value!);
+                notifyRoomMessage(row,before);
+            }
+            // A replay need not correspond to a new row. At most two successful
+            // reads per burst; ordinary polling/reconnect covers later commits.
+            return matched.length||successfulReads>=2?'done':'retry';
+        });
+    },[currentUserId,dispatch,notifyRoomMessage,roomHistoryHints,session,store]);
+
     const publishRoomMessage = useCallback((data: ReturnType<typeof parseServerChatMessage>, group:ContactEntry, receivedAt=Date.now(), buffered=false) => {
         if (!data || !isCurrentSession(session) || (roomAccessDenied(group.id)||roomAccessUnverified(group.id))) return;
         if(!canReceiveGroupMessage(store.getState().messages.historyByChat[roomChatId(group.id)],currentUserId,data.name))return;
+        if(roomBroadcastNeedsHistory(data)){queueRoomHistoryHint(data,group,receivedAt);return;}
         const incoming = mapRoomMessage(data, group.id);
         if (!incoming) return;
         const live = {...incoming, id:realtimeMessageId(data), createdAt:data.createAt??new Date(receivedAt).toISOString(), orderAt:new Date(receivedAt).toISOString()};
@@ -279,20 +330,9 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         // A buffered live packet may already have been merged by the roster/history read.
         // It still needs one notification, unless it is a stale historical replay.
         if((existing||before.some(old=>old.chatId===message.chatId&&old.id===message.id))&&(!buffered||Math.abs(receivedAt-parseChatTime(message.createdAt))>300_000))return;
-        const notice=messageNotice(currentUserId,message,before,true);
-        const activeId=visibleForRead.current;
-        const focused=conversationIsFocused(document.visibilityState,document.hasFocus());
-        const visible=activeId?.trim().toLowerCase()===message.chatId.trim().toLowerCase()&&focused;
-        const muted=!!customRef.current[message.chatId]?.muted;
-        if(notice&&(!visible||notice.kind==='reaction')){
-            addNotice(currentUserId,notice,muted);
-            if(!muted&&!visible&&document.visibilityState==='visible')setGroupNotice(notice.title);
-        }
-        if(!isUserMessage(message))return;
-        setUnreadLedger(previous => recordIncomingMessage(previous, message, currentUserId,
-            activeId, focused));
+        notifyRoomMessage(message,before);
 
-    },[currentUserId,dispatch,session,store]);
+    },[currentUserId,dispatch,session,store,notifyRoomMessage,queueRoomHistoryHint]);
 
     // Receive realtime events on the authenticated socket; only known room membership can publish.
     useEffect(() => websocketService.on("SEND_CHAT", (message) => {
@@ -316,6 +356,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 return;
             }
             const group=store.getState().contacts.groups.find(entry=>sameGroupName(entry.id,data.to));
+            if(group&&roomBroadcastNeedsHistory(data)){queueRoomHistoryHint(data,group);return;}
             if(group&&!roomAccessUnverified(group.id)&&canReceiveGroupMessage(store.getState().messages.historyByChat[roomChatId(group.id)],currentUserId,data.name))publishRoomMessage(data,group);
             else {
                 // Unsolicited traffic for a room outside our directory is not a join signal.
@@ -356,7 +397,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         setUnreadLedger(previous=>recordIncomingMessage(previous,incomingMessage,currentUserId,
             activeId,focused));
 
-    }),[currentUserId,dispatch,publishRoomMessage,roomBuffer,store,session]);
+    }),[currentUserId,dispatch,publishRoomMessage,queueRoomHistoryHint,roomBuffer,store,session]);
 
     // Explicit check allows a user to verify the teacher server's real response.
     // No simulated/guessed Online state when the server does not answer.
@@ -502,6 +543,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                             // An incomplete roster is not a definitive leave, but is not permission
                             // to display the room either. Keep its candidate for a later verified read.
                             roomBuffer.discard(item.name);
+                            roomHistoryHints.discard(item.name);
                             if(knownGroup&&result.serverConfirmed){
                                 dispatch(invalidateRoomMembership(roomChatId(knownGroup.id)));
                                 setSelectedChat(old=>old?.kind==='group'&&sameGroupName(old.name,knownGroup.id)?null:old);
@@ -547,7 +589,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         contactsRefresh.current=task;
         void task.finally(()=>{if(contactsRefresh.current===task){contactsRefresh.current=null;if(isCurrentSession(session)&&groupRevision.current!==startRevision)window.setTimeout(()=>{if(isCurrentSession(session))requestContactRefresh.current();},CONTACT_LIST_EVENT_MIN_MS);}});
         return task;
-    },[dispatch,store,session,roomBuffer,publishRoomMessage,currentUserId]);
+    },[dispatch,store,session,roomBuffer,roomHistoryHints,publishRoomMessage,currentUserId]);
 
     // Membership notices are based solely on verified roster changes, not SEND_CHAT or JOIN echoes.
     useEffect(()=>{
@@ -572,6 +614,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     useEffect(()=>onRoomAccessDenied((name,message)=>{
         if(!isCurrentSession(session))return;
         roomBuffer.discard(name);
+        roomHistoryHints.discard(name);
         membershipEvents.forget(name);
         const matches=store.getState().contacts.groups.filter(g=>sameGroupName(g.id,name));
         if(!matches.length)return;
@@ -588,14 +631,14 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         const notice=missing?`Nhóm “${name}” không còn tồn tại trên máy chủ.`:`Nhóm “${name}”: ${readableGroupError(new Error(message))} Hãy kiểm tra tên gốc và tham gia lại.`;
         setGroupNotice(notice);
         addMembershipNotice(currentUserId,notice,roomChatId(name));
-    }),[session,store,dispatch,roomBuffer,currentUserId,membershipEvents]);
+    }),[session,store,dispatch,roomBuffer,roomHistoryHints,currentUserId,membershipEvents]);
 
     // A durable owner-issued SEND_CHAT marker is an app-level disband, not a server delete.
     useEffect(()=>onSoftDisband(({user,room,owner,requestId,member})=>{
         if(!isCurrentSession(session)||!sameGroupName(user,currentUserId))return;
         const wasKnown=store.getState().contacts.groups.some(g=>sameGroupName(g.id,room));
         groupRevision.current++;
-        roomBuffer.discard(room);membershipEvents.forget(room);
+        roomBuffer.discard(room);roomHistoryHints.discard(room);membershipEvents.forget(room);
         recentMembership.current.delete(room.trim().toLowerCase());
         rememberRoomHint(currentUserId,room,false);
         candidateChecks.current.delete(activityKey({type:1,name:room,actionTime:''}));
@@ -609,7 +652,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
             addNotice(currentUserId,{id:`disband:${roomChatId(room).toLowerCase()}:${requestId}`,kind:'group-membership',title,chatId:roomChatId(room)});
             setGroupNotice(title);
         }
-    }),[currentUserId,session,store,dispatch,roomBuffer,membershipEvents]);
+    }),[currentUserId,session,store,dispatch,roomBuffer,roomHistoryHints,membershipEvents]);
 
     // This is a backend-only event. Re-read the authoritative room before
     // removing it, so a stale/duplicate notification cannot delete a live room.
@@ -761,6 +804,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
         if (!isCurrentSession(session)) return;
         groupRevision.current++;
         roomBuffer.discard(roomName);
+        roomHistoryHints.discard(roomName);
         membershipEvents.forget(roomName);
         rememberMembership(recentMembership.current,makeGroupContact({name:roomName}),false);
         rememberRoomHint(currentUserId,roomName,false);
