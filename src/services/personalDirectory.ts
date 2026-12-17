@@ -1,3 +1,4 @@
+import type { ContactEntry } from '../types/contact.ts';
 import type { ChatMessage } from '../types/chat.ts';
 import type { UserListItem } from './contactService.ts';
 import { isUserMessage } from './messageWorkspace.ts';
@@ -27,3 +28,24 @@ export function directoryCandidates(items:readonly UserListItem[],known:readonly
 const roomHintKey=(user:string)=>`lyra-room-candidates-v1:${key(user)}`;
 export function readRoomHints(user:string):string[]{try{const rows:unknown=JSON.parse(localStorage.getItem(roomHintKey(user))??'[]');return Array.isArray(rows)?[...new Map(rows.filter((x):x is string=>typeof x==='string'&&!!key(x)).map(x=>[key(x),x.trim()])).values()]:[];}catch{return [];}}
 export function rememberRoomHint(user:string,name:string,joined:boolean):void{try{const names=readRoomHints(user).filter(n=>key(n)!==key(name));if(joined)names.push(name);localStorage.setItem(roomHintKey(user),JSON.stringify(names));}catch{/* storage unavailable */}}
+
+/** Shared personal directory/sidebar projection. Raw GET_USER_LIST candidates are
+ * not evidence of a relationship; only explicit saves or validated direct rows.
+ * Existing contact metadata wins, including unknown presence (never invent offline). */
+export function personalContactEntries(contacts:readonly ContactEntry[], rows:readonly ChatMessage[], user:string, saved:readonly string[]):ContactEntry[]{
+  const me=key(user);
+  if(!me)return [];
+  const names=new Map<string,string>();
+  for(const row of rows){
+    if(isDirectConversationMessage(row,user,row.chatId)&&!names.has(key(row.chatId)))names.set(key(row.chatId),row.chatId.trim());
+  }
+  for(const name of saved){const id=key(name);if(id&&id!==me&&!names.has(id))names.set(id,name.trim());}
+  const peers=new Map<string,ContactEntry>();
+  for(const contact of contacts){const id=key(contact.id);if(names.has(id)&&!peers.has(id))peers.set(id,contact);}
+  for(const [id,name] of names){if(!peers.has(id))peers.set(id,{id:name,name,initials:name.slice(0,2).toUpperCase(),color:'#46978a',detail:''});}
+  return [...peers.values()];
+}
+
+export function isSavedContact(name:string,saved:readonly string[]):boolean{
+  return !!key(name)&&saved.some(value=>key(value)===key(name));
+}

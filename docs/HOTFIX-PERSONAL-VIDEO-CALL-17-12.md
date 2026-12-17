@@ -1,0 +1,23 @@
+# Hotfix 17/12 — Gọi video cá nhân
+
+## Phạm vi và chẩn đoán
+- Cơ sở là AppChat.zip được gửi cùng ảnh video call. Hai phía đã có preview camera nhưng vẫn ở trạng thái Đang kết nối. Không có WebRTC internals hoặc WebSocket capture của lần lỗi; không kết luận chắc chắn do NAT hay SDP.
+- API_Chat_WebSocket.xlsx hàng 14 chỉ mô tả SEND_CHAT people, chuyển tiếp văn bản tới tài khoản nhận online. Không có API signaling video riêng hoặc TURN. App dùng LYRA_CALL_V1: trong mes; không có thay đổi Backend.
+- Mã cũ gửi nguyên SDP dài trong một mes, bỏ qua lỗi gửi signaling/ICE, không có timeout connecting và kết thúc cuộc gọi ngay khi socket bị thay thế để khôi phục ACK. Video từ xa trước đây phải tự phát cả hình lẫn tiếng trên một element.
+
+## Thay đổi
+- `callSdpTransport.ts`: offer/answer cá nhân dài được mã hóa Base64, chia thành các gói tối đa 3000 ký tự dữ liệu, mỗi gói có callId/transferId/index/total. Giới hạn 32 phần, 24 transfer đang chờ/subscriber, TTL 120 giây. Ghép chính xác theo người gửi đã kiểm tra, callId và transferId; loại replay của transfer hoàn thành. SDP ngắn và tín hiệu điều khiển nhỏ giữ định dạng V1 cũ. Không tự gửi lại gói đã phát. Hai đầu cần dùng cùng bản cập nhật để nhận SDP chia phần. Gói sử dụng nguyên event SEND_CHAT và prefix cũ; server có thể lưu chúng như văn bản, nên không dùng bản thử nghiệm với dữ liệu nhạy cảm.
+- `callRtc.ts`: SDP trước ICE local, serialize các thao tác SDP/ICE remote, chờ remoteDescription trước khi thêm candidate, tránh xử lý offer/answer lặp. Giới hạn queue 128 candidate mỗi hướng, kiểm tra vòng đời cuộc gọi sau await. Không đổi codec/không sửa nội dung SDP.
+- `callTransport.ts`, `peopleChatService.ts`: vẫn dùng hàng đợi API đã xác thực, không tự resend khi thiếu ACK; hủy signaling chưa gửi khi call kết thúc/đổi phiên. Không gửi song song các mutation thiếu request ID.
+- `CallOverlay.tsx`: phát remote audio bằng element audio riêng cho cả voice/video; remote video muted/playsInline chỉ hiển thị hình; preview local tiếp tục muted. Nếu play() bị trình duyệt từ chối, hiện nút bật lại playback. Timeout kết nối 45s và grace reconnect signaling 20s; đăng xuất hủy ngay, không giữ stream giữa tài khoản. Cập nhật connection state qua state thay vì đọc ref trong render. Sửa hiển thị chờ hình. Không thay đổi gọi nhóm hoặc ghi âm.
+- Tùy chọn TURN: mặc định vẫn STUN; cấu hình ở .env.example. Không tự cung cấp TURN server hoặc thông tin đăng nhập. VITE_* có thể đọc trong bundle, chỉ dùng credential tạm hạn chế cho thử nghiệm lớp học; production cần issuer xác thực cấp credential ngắn hạn, không dùng secret dài hạn. Vercel cần redeploy sau khi cấu hình biến môi trường.
+
+## Kiểm thử
+- 9/9 test mới thành công; toàn bộ 513/515 đạt. Hai lỗi tồn đọng không thay đổi: p2Hotfix1 (markup) và teacherOnly (demo server). TypeScript -b và ESLint tệp TS/TSX thay đổi đạt. Dùng Node 22.16.0 và dependencies từ bản dự án trong môi trường kiểm tra. Build Vite bị chặn bởi Rolldown native binding thiếu trên Linux.
+- Thử Chromium headless với hai RTCPeerConnection dùng track tổng hợp, codec/SDP qua hàm chia-ghép: mỗi peer khai báo nhận một audio track và một video track, không lỗi signaling, nhưng trạng thái connection vẫn new, không có inbound RTP. Trình duyệt môi trường này chặn truy cập localhost; chưa xác minh được truyền media thực tế hoặc xác định nguyên nhân ICE. Không coi test này là E2E thành công.
+- Chưa thử API giảng viên thật, Vercel, Safari/iPad hoặc TURN thật. Giới hạn 10000 ký tự là giới hạn đang được client áp dụng cho tin nhắn, không phải bằng chứng Backend đã xác nhận giới hạn này. Cần thử trực tiếp độ dài gói và khả năng chuyển tiếp đầy đủ.
+
+## Áp dụng và thử nghiệm
+1. Giải nén tệp thay đổi vào thư mục gốc (merge nếu thành viên khác đã sửa). Không chép đè .env.local. npm.cmd test; npm.cmd run lint; npm.cmd run build. Commit và redeploy Vercel sau khi kiểm thử, cả hai tài khoản reload đúng bản mới.
+2. Trên iPad, mở Safari trực tiếp thay vì webview Zalo; Edge trên Windows. Cấp camera/micro. Thử cùng Wi-Fi, gọi thoại rồi video hai chiều, tắt/bật mic và camera, kết thúc, đổi tài khoản; sau đó thử khác Wi-Fi/4G. Nếu playback bị chặn, nhấn nút bật âm thanh/hình ảnh.
+3. Nếu video vẫn không kết nối, mở edge://webrtc-internals trước khi gọi. Chỉ chia sẻ trạng thái signalingState, iceConnectionState, connectionState, số inbound-rtp audio/video, bytesReceived/framesDecoded, loại candidate pair host/srflx/relay. Che địa chỉ IP, SDP, ICE credentials, mật khẩu, RE_LOGIN_CODE, TURN credential. Kiểm tra Network WS xem offer/answer sdp-part đủ index/total (không chia sẻ nội dung SDP). Nếu SDP đủ nhưng ICE failed ở mạng khác nhau, cần TURN hợp lệ.

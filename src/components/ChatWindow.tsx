@@ -48,6 +48,8 @@ type ChatWindowProps = {
     onDisbandRoom?:(name:string)=>Promise<void>
     onRenameGroup?: (room:string,name:string)=>void
     onCheckPresence?: (username: string) => Promise<boolean | undefined>
+    historySyncWarning?: string
+    onDismissHistorySyncWarning?:()=>void
     presenceError?: string | null
     presenceChecking?: boolean
     unreadCount?: number
@@ -58,7 +60,7 @@ type ChatWindowProps = {
     onOpenSettings?: () => void
 }
 
-export default function ChatWindow({customization,onCustomize,onDelete,onUnread,favoriteMode=false,isFavorite=false,onToggleFavorite,chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, canDisband=false,onDisbandRoom,onRenameGroup, onCheckPresence, presenceChecking, presenceError, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings, onBack}: ChatWindowProps) {
+export default function ChatWindow({customization,onCustomize,onDelete,onUnread,favoriteMode=false,isFavorite=false,onToggleFavorite,chat, currentUserId, messagePreferences, onMessagePreferences, onMessageSent, onLeaveRoom, canDisband=false,onDisbandRoom,onRenameGroup, onCheckPresence, presenceChecking, presenceError, historySyncWarning, onDismissHistorySyncWarning, unreadCount = 0, onOpenNotifications, onOpenApiLog, onCompose, onOpenSettings, onBack}: ChatWindowProps) {
     const [nicknameDraft,setNicknameDraft]=useState(customization?.nickname??'');
     const customizationPanel=<div className="chat-custom-panel"><label>Biệt danh<input maxLength={60} value={nicknameDraft} placeholder="Tên hiển thị" onChange={e=>setNicknameDraft(e.target.value)}/></label><button onClick={()=>onCustomize?.({nickname:nicknameDraft.trim()})}>Lưu biệt danh</button><label>Chủ đề<select value={customization?.theme??'default'} onChange={e=>onCustomize?.({theme:e.target.value as ChatTheme})}>{Object.entries({default:'Mặc định',blue:'Xanh dương',rose:'Hồng',violet:'Tím',amber:'Vàng'}).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Emoji mặc định<select value={customization?.emoji??'👍'} onChange={e=>onCustomize?.({emoji:e.target.value})}>{quickEmojis.map(e=><option key={e}>{e}</option>)}</select></label></div>;
     const dispatch = useDispatch<AppDispatch>()
@@ -376,6 +378,7 @@ export default function ChatWindow({customization,onCustomize,onDelete,onUnread,
                 </section>
             </div>}
             {favoriteMode && <div className="favorite-tabs"><button className={favoriteView==='all'?'active':''} onClick={()=>setFavoriteView('all')}><i className="bi bi-chat-dots"/> Cuộc trò chuyện</button>{chat.kind==='group'&&<button onClick={()=>{setGroupTab('members');void openDetails();}}><i className="bi bi-people"/> Thành viên</button>}<button className={favoriteView==='media'?'active':''} onClick={()=>setFavoriteView('media')}><i className="bi bi-paperclip"/> Tệp tin</button></div>}
+            {historySyncWarning&&(chat.kind!=='group'||selfVerified)&&<div className="lyra-history-sync-warning" role="status"><span>{historySyncWarning}</span><button type="button" onClick={onDismissHistorySyncWarning} aria-label="Đóng thông báo đồng bộ">×</button></div>}
             {(chat.kind!=='group'||selfVerified)?<MessageList
                 key={`history:${currentUserId}:${chat.id}`}
                 chatId={chat.id}

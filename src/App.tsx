@@ -36,7 +36,7 @@ import ChatWindow from "./components/ChatWindow";
 import {clearCredentials, setCredentials,} from "./features/auth/authSlice";
 import { AuthInitializer } from "./features/auth/AuthInitializer";
 import { contactService } from "./services/contactService";
-import { directoryCandidates, hasDirectConversation, isDirectConversationMessage, isVerifiedRoomMember, readSavedContacts, saveSavedContacts, readRoomHints, rememberRoomHint } from "./services/personalDirectory.ts";
+import { directoryCandidates, personalContactEntries, hasDirectConversation, isDirectConversationMessage, isVerifiedRoomMember, readSavedContacts, saveSavedContacts, readRoomHints, rememberRoomHint } from "./services/personalDirectory.ts";
 import { readStableContactList } from "./services/contactListSync";
 import { groupDisplayName, readGroupAliases, updateGroupAlias } from "./services/groupLocalPreferences.ts";
 import { resolveRoomJoinInput } from "./services/groupInvitation.ts";
@@ -124,6 +124,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const [composeValue, setComposeValue] = useState(initialInvite?.slice(0,450) ?? "");
     const saveContactOnCompose=useRef(false);
     const [savedContacts,setSavedContacts]=useState(()=>readSavedContacts(currentUserId));
+    const [historySyncWarnings,setHistorySyncWarnings]=useState<Record<string,string>>({});
     const savedContactsRef=useRef(savedContacts);
     const candidateChecks=useRef(new Map<string,{activity:string;at:number;verified:boolean}>());
     const [composeBusy, setComposeBusy] = useState(false);
@@ -475,13 +476,11 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
     const noticeCount=visibleNotices.filter(n=>!n.read).length;
     // Only real direct conversations or explicitly saved contacts are listed.
     // Opening a search result alone does not create a conversation in the sidebar.
-    const chats = useMemo(() => {
-        const peers=new Map<string,ContactEntry>();
-        for(const contact of friends)if(!sameGroupName(contact.id,currentUserId)&&(savedContacts.some(name=>sameGroupName(name,contact.id))||hasDirectConversation(messages,currentUserId,contact.id)))peers.set(contact.id.toLowerCase(),contact);
-        for(const row of messages)if(isDirectConversationMessage(row,currentUserId,row.chatId)&&!peers.has(row.chatId.toLowerCase()))peers.set(row.chatId.toLowerCase(),mapUserToContact({name:row.chatId,type:0,actionTime:''},'friend'));
-        for(const name of savedContacts)if(!sameGroupName(name,currentUserId)&&!peers.has(name.toLowerCase()))peers.set(name.toLowerCase(),mapUserToContact({name,type:0,actionTime:''},'friend'));
-        return [...[...peers.values()].map(contact=>mapContactToChat(contact,'people')),...verifiedGroups.map(contact=>({...mapContactToChat(contact,'group'),displayName:contact.name}))];
-    },[friends,verifiedGroups,messages,currentUserId,savedContacts]);
+    const personalContacts=useMemo(()=>personalContactEntries(friends,messages,currentUserId,savedContacts),[friends,messages,currentUserId,savedContacts]);
+    const chats = useMemo(() => [
+        ...personalContacts.map(contact=>mapContactToChat(contact,'people')),
+        ...verifiedGroups.map(contact=>({...mapContactToChat(contact,'group'),displayName:contact.name})),
+    ],[personalContacts,verifiedGroups]);
 
     const refreshUserList = useCallback(():Promise<UserListItem[]|null> => {
         if(!isCurrentSession(session))return Promise.resolve(null);
@@ -724,13 +723,16 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                     if(rows.length<50||known.size===0||rows.some(row=>known.has(row.id))) {ok=true;break;}
                 }
                 const key=activityKey({type:target.kind==='room'?1:0,name:target.username,actionTime:''});
-                if(ok&&snapshot.has(key))lastActivitySnapshot.current?.set(key,snapshot.get(key)!);
+                if(ok){
+                    if(snapshot.has(key))lastActivitySnapshot.current?.set(key,snapshot.get(key)!);
+                    setHistorySyncWarnings(old=>{if(!old[target.chatId])return old;const next={...old};delete next[target.chatId];return next;});
+                }
                 // Avoid a reconnect cascade if the uncorrelated response channel timed out.
                 if(failed)return;
-                if(!ok && known.size>0 && active())dispatch(setContactsError(`Lịch sử ${target.username} chưa đồng bộ hết sau 10 trang. Hãy tải thêm hoặc làm mới hội thoại.`));
+                if(!ok && known.size>0 && active())setHistorySyncWarnings(old=>({...old,[target.chatId]:"Lần đồng bộ lại chưa nối được với lịch sử đã có trong giới hạn 10 trang. Bạn có thể tải thêm tin cũ nếu cần."}));
             }
         };
-        void synchronize().catch(error=>{if(active())dispatch(setContactsError(error instanceof Error?error.message:"Không đồng bộ được lịch sử."));});
+        void synchronize().catch(()=>{if(active())console.warn("[LyraChat] Đồng bộ lịch sử khi kết nối lại bị gián đoạn.");});
         return ()=>{cancelled=true;};
     },[connectionStatus,refreshUserList,dispatch,session,store]);
 
@@ -1047,6 +1049,7 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                 onOpenGroup={openGroup}
                 currentUserId={currentUserId}
                 onAddFriend={() => openCompose("people",true)}
+                personalContacts={personalContacts}
                 savedContactNames={savedContacts}
                 onOpenFriend={entry => openConversation(mapContactToChat(entry, "people"))}
             /> : <>
@@ -1093,6 +1096,8 @@ function ChatWorkspace({ currentUserId }: { currentUserId: string }) {
                                     <ChatWindow key={`${currentUserId}:${currentChat?.id ?? 'empty'}`} chat={currentChat} currentUserId={currentUserId} messagePreferences={messagePreferences} onMessagePreferences={changeMessagePreferences} onMessageSent={refreshUserList}
                                                 customization={currentChat?custom[currentChat.id]:undefined} onCustomize={patch=>{if(currentChat)changeCustom(currentChat.id,patch);}} onDelete={()=>{if(currentChat)deleteChat(currentChat.id);}} onUnread={()=>{if(currentChat)markUnread(currentChat.id);}}
                                                 favoriteMode={activeSection === "Yêu thích"} isFavorite={!!currentChat && pinnedIds.includes(currentChat.id)} onToggleFavorite={()=>{if(currentChat){toggleFavorite(currentChat.id);if(activeSection==="Yêu thích")setSelectedChat(null);}}}
+                                                historySyncWarning={currentChat?historySyncWarnings[currentChat.id]:undefined}
+                                                onDismissHistorySyncWarning={()=>{if(currentChat)setHistorySyncWarnings(old=>{const next={...old};delete next[currentChat.id];return next;});}}
                                                 presenceError={presenceError} presenceChecking={presenceChecking}
                                                 onCheckPresence={checkSelectedPresence}
                                                 onOpenApiLog={() => {setApiLogs([...apiLogBuffer.current]);setApiLogOpen(true);}}

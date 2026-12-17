@@ -2364,3 +2364,11 @@ body { letter-spacing: 0; }
 /* Shared role filter in group management (three equal-width tabs). */
 .lyra-workspace .lyra-group-dashboard .chat-filters { grid-template-columns: repeat(3,minmax(0,1fr)); margin: 12px 0; max-width: 620px; }
 .lyra-workspace .lyra-group-dashboard .chat-filters button { white-space: normal; height: auto; min-height: 38px; padding: 8px; }
+
+/* Remote media stays separate from the muted self preview. */
+.lyra-remote-video-hint{position:absolute;inset:0;display:grid;place-items:center;color:#d7e9e5;font-size:.875rem;pointer-events:none;padding:16px;text-align:center}
+.lyra-local-video{z-index:1}
+
+/* Contact directory hotfix: keep historical catch-up notices in their own chat. */
+.lyra-history-sync-warning { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 14px; font-size:12px; flex-shrink:0; color:inherit; background:rgba(217,154,44,.10); border-bottom:1px solid rgba(217,154,44,.30); }
+.lyra-history-sync-warning button { border:0; background:transparent; color:inherit; cursor:pointer; font-size:20px; line-height:1; padding:4px 8px; }

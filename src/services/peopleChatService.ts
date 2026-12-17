@@ -163,10 +163,12 @@ function requestSendMessage(sender: string, recipient: string, content: string, 
 
 /** Call signaling shares the same uncorrelated SEND_CHAT channel. No automatic retry.
  * Preserve raw signaling JSON (not the text codec) and expire queued packets. */
-export function sendPersonalCallSignal(recipient: string, content: string, expiresAt: number): Promise<void> {
+export function sendPersonalCallSignal(recipient: string, content: string, expiresAt: number, callSignal?: AbortSignal): Promise<void> {
   const session = currentSessionSignal();
+  const checkCall = () => { if (callSignal?.aborted) throw new Error("Cuộc gọi đã kết thúc."); };
   return enqueueChatSend(async queuedSession => {
     assertCurrentSession(session);
+    checkCall();
     if (Date.now() >= expiresAt) throw new Error('Tín hiệu cuộc gọi đã hết hạn.');
     // Recipient-only servers do not send an ACK to the sender. Do not delay
     // every ICE packet by an ACK timeout. Quarantine the socket's SEND_CHAT
@@ -174,12 +176,14 @@ export function sendPersonalCallSignal(recipient: string, content: string, expir
     // re-authenticates before listening for any ACK (including generic errors).
     await ensureLoginConnection(queuedSession);
     assertCurrentSession(session);
+    checkCall();
     if (Date.now() >= expiresAt) throw new Error('Tín hiệu cuộc gọi đã hết hạn.');
     const sender = getAuthenticatedUsername();
     if (!sender) throw new Error('Cần đăng nhập để gọi.');
     if (canSendBackgroundControls()) {
       await ensureCorrelatedConnection(queuedSession,'send');
       assertCurrentSession(session);
+      checkCall();
       if (Date.now() >= expiresAt) throw new Error('Tín hiệu cuộc gọi đã hết hạn.');
       if (canSendBackgroundControls()) {
         await requestSendMessage(sender, recipient, content, session, new Set());
