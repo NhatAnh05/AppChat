@@ -35,3 +35,9 @@ server/uploads-local/
 
 # Local Demo SQLite runtime
 server/lyra-demo.sqlite*
+# Local HTTPS certificates
+certs/
+*.pem
+
+# Vercel local configuration
+.vercel/
